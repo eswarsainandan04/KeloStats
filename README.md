@@ -43,11 +43,11 @@ Common bottlenecks include:
 ### The Agenda & Solution
 **KeloStats** is an autonomous, multi-agent AI system orchestrated with **LangGraph** that bridges the gap between raw enterprise data and executive storytelling:
 
-1. **Self-Healing Text-to-SQL:** Automatically extracts database schemas, resolves ambiguous entities via targeted retrieval, writes dialect-compliant queries, and self-repairs failed SQL up to 3 iterative cycles.
-2. **Strict Guardrails:** Enforces read-only database execution to guarantee enterprise database integrity.
-3. **Decoupled Planner-Compiler Presentation Engine:** Translates raw database records and document insights into spatial slide layout plans (1920×1080 canvas), compiling them into live-streamed SlideSpec JSON rendered on AWS EBS persistent storage (with optional S3-compatible mode).
-4. **Context-Aware Slide Adaptation:** Intelligently inherits visual themes from previous slides for blank canvases (Case 1) or refines active components on content slides (Case 2).
-5. **Hybrid Document & Knowledge RAG:** Combines pgvector semantic search (powered by Gemini embeddings) and BM25 hybrid ranking over unstructured documents with structured relational database analytics.
+1. **Self-Healing Text-to-SQL:** Extracts a compact schema skeleton, filters to relevant tables and columns (`SchemaFilterAgent`), resolves ambiguous entities via targeted retrieval, writes dialect-compliant queries, and auto-repairs failed SQL up to 3 iterative cycles.
+2. **Strict `sqlglot` AST Guardrails:** Parses every generated retrieval, master, and repaired query into an AST to enforce strictly read-only execution (`SELECT`, `UNION`, `INTERSECT`, `EXCEPT`) and block all mutating/DDL/session commands.
+3. **Decoupled Planner-Compiler Presentation Engine:** Uses `SlidePlanningAgent` to derive content and select exact `template_components` from PostgreSQL, then live-streams structured **SlideSpec JSON** via `PPTGenerationAgent` (Responses API SSE) into AWS EBS persistent storage (with optional S3-compatible mode).
+4. **Context-Aware Slide Adaptation:** Checks `is_empty_slide` to inherit visual alignment from the previous slide on blank canvases (`slide_type="previous"`, Case 1) or modify active components on populated slides (`slide_type="current"`, Case 2).
+5. **Multi-Source Intelligence (Database, Documents & Web Research):** Supports structured SQL analytics, hybrid **PostgreSQL `tsvector` + `pgvector`** document RAG (`gemini-embedding-2` embeddings), and live OpenRouter web research (`ResearchAgent`) in one unified LangGraph workflow.
 
 ---
 
@@ -91,7 +91,7 @@ Common bottlenecks include:
 
 ## 🏛️ 3. Architecture
 
-KeloStats operates on a stateful, multi-agent orchestration architecture powered by **LangGraph**. The workflow decouples query classification, schema verification, entity retrieval, SQL generation, self-healing repair, conversational synthesis, and spatial presentation compilation.
+KeloStats runs on a stateful, **18-node LangGraph** orchestration pipeline (`backend/app/services/agents/orchestrator.py`) exposed via both `POST /api/workflow/query` (`run_orchestrator`) and `POST /api/workflow/query/stream` (`stream_orchestrator` with live SSE progress steps, `should_stop` client cancellation, and sanitized `SELECT`/`WITH` SQL display).
 
 ### End-to-End Multi-Agent Workflow Diagram
 
@@ -108,155 +108,143 @@ flowchart TD
     classDef storageNode fill:#1E3A8A,stroke:#3B82F6,stroke-width:2px,color:#F8FAFC;
     classDef endNode fill:#064E3B,stroke:#10B981,stroke-width:2px,color:#F8FAFC;
 
-    %% Entry & Ingestion Layer
-    API["🚀 <b>POST /api/workflow/query</b><br>User Query + DB ID / Collection ID + Project ID + Slide Num"]:::startNode --> LOGGER_INIT["📝 <b>Initialize LLM Logger Session</b><br>start_workflow_logger()"]:::storageNode
-    LOGGER_INIT --> SAVE_USER_MSG["💬 <b>Save User Message Node</b><br>Persists query to public.chat_messages (role: 'User')"]:::storageNode
+    %% Entry & Ingestion
+    API["POST /api/workflow/query or /query/stream (SSE)<br/>Query + database_id / collection_id + project_id + user_id + slide_number + source"]:::startNode --> LOGGER_INIT["start_workflow_logger()<br/>WorkflowLoggerSession bound across stream resumes"]:::storageNode
+    LOGGER_INIT --> SAVE_USER_MSG["save_user_message<br/>Persists query to chat_messages (role: User)"]:::storageNode
     SAVE_USER_MSG --> NODE_REFORM
 
-    %% Layer 0: Conversational Memory & Preprocessing
-    subgraph S0_PRE["Layer 0: Conversational Memory & Preprocessing"]
-        NODE_REFORM["🔄 <b>Node 0: Query Reformulate Agent</b><br>Detects ambiguous pronouns ('it', 'that', 'this')<br>Reconstructs standalone query from chat history"]:::agentNode
+    %% Layer 0: Conversational Memory
+    subgraph S0_PRE["Layer 0: Conversational Memory & Reformulation"]
+        NODE_REFORM["query_reformulate (QueryReformulateAgent)<br/>Resolves pronouns ('it', 'that', 'this') from chat_messages history"]:::agentNode
     end
 
     NODE_REFORM --> NODE_0A
 
     %% Layer 0A: Intent Classification
     subgraph S0A["Layer 0A: Intent Classification"]
-        NODE_0A["🎯 <b>Node 0A: Query Classification Agent</b><br>Classifies intent: greet | out_of_scope | in_scope"]:::agentNode
+        NODE_0A["query_classification (QueryClassificationAgent)<br/>Classifies intent: greet | out_of_scope | in_scope"]:::agentNode
         DECIDE_INTENT{"Intent?"}:::decisionNode
         NODE_0A --> DECIDE_INTENT
     end
 
-    DECIDE_INTENT -->|greet| GREET_HANDLER["👋 <b>Handle Greet Node</b><br>Dynamic welcoming greeting via LLM"]:::agentNode
-    DECIDE_INTENT -->|out_of_scope| OOS_HANDLER["🛑 <b>Handle Out-of-Scope Node</b><br>Explains domain & enterprise data boundaries"]:::errorNode
+    DECIDE_INTENT -->|greet| GREET_HANDLER["handle_greet<br/>Source-aware dynamic LLM greeting"]:::agentNode
+    DECIDE_INTENT -->|out_of_scope| OOS_HANDLER["handle_out_of_scope<br/>Source-aware scope boundary message"]:::errorNode
     DECIDE_INTENT -->|in_scope| NODE_0B
 
     GREET_HANDLER --> SAVE_AI_MSG
     OOS_HANDLER --> SAVE_AI_MSG
 
-    %% Layer 0B: Task Decision & Source Routing
+    %% Layer 0B: Task & Source Decision Routing
     subgraph S0B["Layer 0B: Task & Source Decision Routing"]
-        NODE_0B["🧠 <b>Node 0B: Query Decision Agent</b><br>Determines: decision ('normal_qa' vs 'agent')<br>source ('database' vs 'documents')<br>Flags: sql_required | rag_required"]:::agentNode
-        DECIDE_ROUTER{"Routing Path?"}:::decisionNode
+        NODE_0B["query_decision (QueryDecisionAgent)<br/>decision: normal_qa | agent<br/>source: database | documents | research<br/>flags: sql_required | rag_required | research_required"]:::agentNode
+        DECIDE_ROUTER{"decide_decision_route"}:::decisionNode
         NODE_0B --> DECIDE_ROUTER
     end
 
-    %% Routing Branches from Node 0B
-    DECIDE_ROUTER -->|"source == 'documents' & normal_qa"| NODE_KNOW_QA
-    DECIDE_ROUTER -->|"source == 'documents' & agent"| NODE_PLAN
-    DECIDE_ROUTER -->|"source == 'database' & sql_required=True"| NODE1
-    DECIDE_ROUTER -->|"agent & sql_required=False (Direct Slide Edit)"| NODE_PLAN
+    %% Branches from query_decision
+    DECIDE_ROUTER -->|"source = database & sql_required = True"| NODE1A
+    DECIDE_ROUTER -->|"source = documents & normal_qa & rag_required = True"| NODE_KNOW_QA
+    DECIDE_ROUTER -->|"source = documents & agent & rag_required = True"| NODE_PLAN
+    DECIDE_ROUTER -->|"source = research (unless agent & research_required = False)"| NODE_RESEARCH
+    DECIDE_ROUTER -->|"agent & required flag = False (Direct Slide Edit Bypass)"| NODE_GEN
 
-    %% Layer RAG: Unstructured Knowledge / Document Pipeline
-    subgraph S_RAG["Layer RAG: Unstructured Document Intelligence (pgvector)"]
-        NODE_KNOW_QA["📚 <b>Knowledge Answer Node</b><br>1. generate_query_embeddings()<br>2. hybrid_search() on pgvector chunks<br>3. KnowledgeAnswerAgent synthesizes direct factual answer"]:::agentNode
+    %% Research Branch
+    subgraph S_RES["Web Research Pipeline (OpenRouter)"]
+        NODE_RESEARCH["research_agent (ResearchAgent)<br/>Queries OpenRouter web research model (response_mode = decision)"]:::agentNode
+        DECIDE_RES{"decide_research_route"}:::decisionNode
+        NODE_RESEARCH --> DECIDE_RES
+    end
+
+    DECIDE_RES -->|"status = RESEARCH_FAILED or normal_qa"| SAVE_AI_MSG
+    DECIDE_RES -->|"decision = agent"| NODE_PLAN
+
+    %% Document RAG Q&A Branch
+    subgraph S_RAG["Document RAG Q&A Pipeline (tsvector + pgvector)"]
+        NODE_KNOW_QA["knowledge_answer (KnowledgeAnswerAgent)<br/>1. generate_query_embeddings() (gemini-embedding-2)<br>2. hybrid_search() (Postgres tsvector + pgvector)<br>3. context_parser() + KnowledgeAnswerAgent"]:::agentNode
     end
 
     NODE_KNOW_QA --> SAVE_AI_MSG
 
-    %% Layer 1 & 2: Structured SQL Pipeline - Schema Context & Verification
-    subgraph S1_2["Layers 1 & 2: Schema Context & Verification"]
-        NODE1["🔍 <b>Node 1: Schema Input Node</b><br>Extracts cached schema JSON from<br>databases/schema_extraction/output/{db_id}.json"]:::agentNode
-        NODE1 --> SCHEMA_FORMAT["📄 <b>Format Schema for LLM</b><br>Tables, columns, types, sample values, min/max statistics"]:::storageNode
-        SCHEMA_FORMAT --> NODE2["🛡️ <b>Node 2: Verification Agent</b><br>Validates query feasibility against schema context"]:::agentNode
-        
-        DECIDE_VERIFY{"Verification Decision?"}:::decisionNode
-        NODE2 --> DECIDE_VERIFY
+    %% Layers 1 & 2: Schema Skeleton, Filtering & Verification
+    subgraph S1_2["Layers 1 & 2: Schema Filtering & Verification"]
+        NODE1A["schema_input (Node 1A)<br/>Builds compact skeleton: table(col dtype PK/FK)[rows]"]:::storageNode
+        NODE1B["schema_filter (Node 1B: SchemaFilterAgent)<br/>Selects relevant tables & columns<br>get_filtered_tables_columns()"]:::agentNode
+        NODE2["verification_agent (Node 2: QueryVerifyAgent)<br/>Validates query against filtered schema"]:::agentNode
+        DECIDE_VERIFY{"decide_verification_route"}:::decisionNode
+        NODE1A --> NODE1B --> NODE2 --> DECIDE_VERIFY
     end
 
     DECIDE_VERIFY -->|SCHEMA_MATCH| NODE3A
     DECIDE_VERIFY -->|RETRIEVAL_REQUIRED| NODE3B
 
-    %% Layer 3B: Entity Value Retrieval & Search
-    subgraph S3B["Layer 3B: Entity Value Retrieval & Guardrail"]
-        NODE3B["🔎 <b>Node 3B: Retrieval Agent</b><br>Extracts entity keywords & generates search SQL (ILIKE / LIKE)"]:::agentNode
-        
-        NODE3B --> GUARDRAIL_RETRIEVE{"🛡️ <b>Retrieval Guardrail</b><br>Blocks mutating keywords (DROP, DELETE, etc.)"}:::guardNode
-        GUARDRAIL_RETRIEVE -->|Passed| DB_TOOL_SEARCH["⚡ <b>Execute Search Query on Target DB</b><br>PostgreSQL / MySQL / Oracle"]:::toolNode
-        
-        DB_TOOL_SEARCH --> CHECK_RETRIEVAL_OUT{"Execution Result?"}:::decisionNode
-        CHECK_RETRIEVAL_OUT -->|Database Error| RETRIEVAL_ERR_STATE["⚠️ Status: <b>RETRIEVAL_REPAIR_REQUIRED</b>"]:::errorNode
-        CHECK_RETRIEVAL_OUT -->|0 Rows Returned| NOT_FOUND_NODE["⚠️ <b>Status: NOT_FOUND</b><br>'the {word} not found in your database'"]:::errorNode
-        CHECK_RETRIEVAL_OUT -->|>0 Rows Returned| MD_TABLE["📊 <b>Format Markdown Table</b><br>Exact values found for SQL WHERE clause"]:::storageNode
+    %% Layer 3B: Entity Value Retrieval
+    subgraph S3B["Layer 3B: Entity Value Retrieval & AST Guardrail"]
+        NODE3B["retrieval_agent (Node 3B: RetrievalAgent)<br/>Generates search SQL (ILIKE / LIKE) + sqlglot AST guardrail"]:::guardNode
+        DECIDE_RET{"decide_retrieval_route"}:::decisionNode
+        NODE3B --> DECIDE_RET
     end
 
-    NOT_FOUND_NODE --> SAVE_AI_MSG
-    MD_TABLE --> NODE3A
-    RETRIEVAL_ERR_STATE --> NODE4
+    DECIDE_RET -->|"RETRIEVAL_REPAIR_REQUIRED"| NODE4
+    DECIDE_RET -->|"NOT_FOUND (0 rows)"| SAVE_AI_MSG
+    DECIDE_RET -->|"RETRIEVAL_SUCCESS (markdown table)"| NODE3A
 
-    %% Layer 3A: Master SQL Writer Agent & Execution
-    subgraph S3A["Layer 3A: Master SQL Generation & Execution"]
-        NODE3A["✍️ <b>Node 3A: SQL Writer Node</b><br>Generates dialect-aware analytical SQL<br>using schema + retrieved entity table"]:::agentNode
-        
-        NODE3A --> GUARDRAIL_WRITER{"🛡️ <b>SQL Writer Guardrail</b><br>Enforces SELECT-only; blocks mutations"}:::guardNode
-        GUARDRAIL_WRITER -->|Passed| DB_EXEC["⚡ <b>Execute Master SQL on Target DB</b><br>PostgreSQL / MySQL / Oracle"]:::toolNode
-        
-        DB_EXEC --> CHECK_WRITER_OUT{"Execution Result?"}:::decisionNode
-        CHECK_WRITER_OUT -->|Execution Error| WRITER_ERR_STATE["⚠️ Status: <b>REPAIR_REQUIRED</b>"]:::errorNode
-        CHECK_WRITER_OUT -->|Execution Succeeded| SAVE_DATA[("💾 <b>Save Query Data Payload</b><br>backend/data/{timestamp}.json<br>columns, rows, data types")]:::storageNode
+    %% Layer 3A: Master SQL Generation & Execution
+    subgraph S3A["Layer 3A: Master SQL Writer & AST Guardrail"]
+        NODE3A["sql_writer (Node 3A: SQLWriterAgent)<br/>Dialect-aware SELECT/WITH SQL + sqlglot AST guardrail (up to 3 tries)<br>Executes on PostgreSQL / MySQL / Oracle & saves rows"]:::guardNode
+        DECIDE_SQL{"decide_sql_writer_route"}:::decisionNode
+        NODE3A --> DECIDE_SQL
     end
 
-    WRITER_ERR_STATE --> NODE4
+    DECIDE_SQL -->|"REPAIR_REQUIRED"| NODE4
+    DECIDE_SQL -->|"decision = agent"| NODE_PLAN
+    DECIDE_SQL -->|"normal_qa & rows > 0"| NODE5
+    DECIDE_SQL -->|"normal_qa & rows = 0"| SAVE_AI_MSG
 
     %% Layer 4: Centralized Self-Healing SQL Repair
     subgraph S4_REPAIR["Layer 4: Centralized Self-Healing SQL Repair"]
-        NODE4["🛠️ <b>Node 4: SQL Repair Node</b><br>SQLRepairAgent: Error + Schema + DB Dialect<br>Performs up to 3 iterative repair attempts"]:::repairNode
-        
-        NODE4 --> ROUTE_AFTER_REPAIR{"Source of Repair?"}:::decisionNode
-        
-        ROUTE_AFTER_REPAIR -->|Retrieval Search Query| RE_EXEC_RETRIEVAL["⚡ <b>Re-execute Search Query</b>"]:::toolNode
-        RE_EXEC_RETRIEVAL --> CHECK_REPAIRED_ROWS{"Rows Found?"}:::decisionNode
-        CHECK_REPAIRED_ROWS -->|0 Rows| NOT_FOUND_NODE
-        CHECK_REPAIRED_ROWS -->|>0 Rows| MD_TABLE
-        
-        ROUTE_AFTER_REPAIR -->|Master Analytical SQL| RE_EXEC_MASTER["⚡ <b>Re-execute Master SQL & Save Data</b><br>Writes to backend/data/{timestamp}.json"]:::toolNode
-        RE_EXEC_MASTER --> DECIDE_DOWNSTREAM
+        NODE4["sql_repair (Node 4: SQLRepairAgent)<br/>Up to 3 repair cycles + sqlglot AST guardrail<br>Re-executes retrieval search SQL or master analytical SQL"]:::repairNode
+        DECIDE_REP{"decide_sql_repair_route"}:::decisionNode
+        NODE4 --> DECIDE_REP
     end
 
-    SAVE_DATA --> DECIDE_DOWNSTREAM{"Downstream Task?"}:::decisionNode
+    DECIDE_REP -->|"RETRIEVAL_SUCCESS"| NODE3A
+    DECIDE_REP -->|"SUCCESS_SQL_REPAIRED & agent"| NODE_PLAN
+    DECIDE_REP -->|"SUCCESS_SQL_REPAIRED & normal_qa & rows > 0"| NODE5
+    DECIDE_REP -->|"NOT_FOUND or SQL_EXECUTION_FAILED"| SAVE_AI_MSG
 
-    %% Downstream Routing
-    DECIDE_DOWNSTREAM -->|decision == 'normal_qa'| NODE5
-    DECIDE_DOWNSTREAM -->|decision == 'agent'| NODE_PLAN
-
-    %% Layer 5: Conversational QA Synthesis
+    %% Layer 5: Conversational QA
     subgraph S5_QA["Layer 5: Conversational QA Synthesis"]
-        NODE5["💬 <b>Node 5: Answer Generator Node</b><br>Synthesizes direct conversational answer & metrics<br>grounded strictly in executed SQL data"]:::agentNode
+        NODE5["answer_generator (Node 5: AnswerGeneratorAgent)<br/>Synthesizes concise answer grounded strictly in SQL rows"]:::agentNode
     end
+
     NODE5 --> SAVE_AI_MSG
 
-    %% Layer 6: Dynamic Presentation Engine (Unified Planner-Compiler)
-    subgraph S6_PPT["Layer 6: Dynamic Presentation Engine (Unified Planner-Compiler)"]
-        NODE_PLAN["📐 <b>Unified Slide Planning Node</b><br><b>SlidePlanningAgent:</b><br>1. Resolves template SVG via GetSVGCode & is_empty_slide<br>2. Sets slide_type ('current' | 'previous') & slide_info<br>3. Evaluates source:<br>   • 'database': Ingests raw SQL retrieved_data<br>   • 'documents': Generates embeddings & hybrid_search<br>4. Calculates non-overlapping 1920x1080 bounding boxes"]:::agentNode
-        
-        CHECK_PLAN_FALLBACK{"Fallback Detected?"}:::decisionNode
-        NODE_PLAN --> CHECK_PLAN_FALLBACK
-        CHECK_PLAN_FALLBACK -->|Yes: Info not found in docs| SAVE_AI_MSG
-        CHECK_PLAN_FALLBACK -->|No: Valid slide plan| NODE_GEN["🎨 <b>Node 6: PPT Generation Node</b><br><b>PPTGenerationAgent:</b><br>1. Receives slide_plan + template_svg + slide_type + slide_info<br>2. Compiles layout into pure 16:9 vector SVG<br>3. Saves SVG directly to workspace storage via manifest.json<br>4. Returns friendly confirmation message"]:::agentNode
+    %% Layer 6: Unified Slide Planner & Live-Streamed SlideSpec Generator
+    subgraph S6_PPT["Layer 6: Unified Presentation Engine (SlideSpec JSON)"]
+        NODE_PLAN["slide_planning (SlidePlanningAgent)<br/>1. Loads current/previous slide via GetJSONCode + is_empty_slide<br>2. Case 1 blank -> slide_type = previous | Case 2 content -> current<br>3. Source: database rows (max 30) | document hybrid RAG | research_context<br>4. Picks exact template_components menu items -> slide_plan"]:::agentNode
+        NODE_GEN["ppt_generation (Node 6: PPTGenerationAgent)<br/>Skips render if fallback detected (FALLBACK_DOCUMENTS_NOT_PROVIDED)<br>Loads picked component schemas from DB<br>Live-streams SlideSpec JSON via stream_responses_api (SSE)<br>Saves workspace/{user_id}/{project_id}/slides/{uuid}.json & syncs manifest.json"]:::toolNode
+        NODE_PLAN --> NODE_GEN
     end
 
     NODE_GEN --> SAVE_AI_MSG
 
     %% Layer 7: Persistence & Observability
-    subgraph S_FINAL["Layer 7: Response Persistence & Observability"]
-        SAVE_AI_MSG["💾 <b>Save AI Response Node</b><br>Persists Copilot answer / confirmation to<br>public.chat_messages (role: 'AI')"]:::storageNode
-        
-        SAVE_AI_MSG --> WORKFLOW_END["🏁 <b>LangGraph Final State (END)</b>"]:::endNode
-        WORKFLOW_END --> FINALIZE_LOG[("📜 <b>Save Final LLM Log Session</b><br>logs/llm_logs/workflow Log {timestamp}.txt<br>prompts, completions & token telemetry")]:::storageNode
+    subgraph S_FINAL["Layer 7: Persistence & Observability"]
+        SAVE_AI_MSG["save_ai_response<br/>Persists AI answer or confirmation to chat_messages (role: AI)"]:::storageNode
+        WORKFLOW_END(["END"]):::endNode
+        FINALIZE_LOG[("logs/llm_logs/workflow Log {timestamp}.txt<br/>Prompts, completions & telemetry")]:::storageNode
+        SAVE_AI_MSG --> WORKFLOW_END --> FINALIZE_LOG
     end
 ```
 
 ### Architectural Highlights
-- **Layer 0 (Conversational Memory & Reformulation):** `QueryReformulateAgent` scans the input for ambiguous referential pronouns (*"it"*, *"that"*, *"compare these"*), reconstructing a clear standalone prompt from multi-turn chat history.
-- **Layer 0A & 0B (Intent Classification & Task Triaging):** Distinguishes greetings, out-of-scope requests, factual data questions (`normal_qa`), and slide directives (`agent`). Fast-paths direct visual styling updates without SQL execution.
-- **Layer 1 & 2 (Schema Context & Verification):** Ingests rich table statistics and sample values; verifies attribute availability and routes to entity search (`retrieval_agent`) when specific categories or values must be resolved.
-- **Layer 3 & 4 (Retrieval, SQL Writing & Self-Healing Repair):** Generates dialect-aware SQL with strict read-only regex guardrails. If execution errors occur, `SQLRepairAgent` performs up to 3 iterative self-repair cycles.
-- **Layer 5 (Conversational QA):** `AnswerGeneratorAgent` synthesizes concise executive summaries grounded directly in the retrieved SQL dataset.
-- **Layer 6 (Unified Planner-Compiler for Presentations):**
-  - **SlidePlanningAgent:** Computes non-overlapping spatial bounding boxes on a `1920×1080` canvas for both SQL and document RAG sources without CSS/markup distractions. Adapts dynamically via `slide_type` (Case 1: theme inheritance from previous slide vs. Case 2: content modification).
-  - **PPTGenerationAgent:** Compiles structured JSON layout plans and template SVGs into pure 16:9 vector SVG markup (`viewBox="0 0 1920 1080"`).
-  - **Fallback Handling:** Gracefully handles missing document knowledge without breaking the generation pipeline.
-- **Layer 7 (Storage & Persistence):** Slides are uniquely keyed via UUIDs on **AWS EBS** persistent volume storage (`backend/storage/workspace/{user_id}/{project_id}/slides/{uuid}.json`) and synchronized dynamically through `manifest.json`.
+- **Real-Time Streaming & Cancellation (`stream_orchestrator`):** Streams LangGraph `stream_mode="updates"` over SSE (`POST /api/workflow/query/stream`), translating finished nodes into plain-language UI progress steps (`_node_update_to_step`), honoring `should_stop` client disconnects, sanitizing exposed SQL to read-only `SELECT`/`WITH`, and keeping a single `WorkflowLoggerSession` bound across FastAPI threadpool resumes.
+- **Layer 0, 0A & 0B (Memory, Intent & 3-Source Triaging):** `QueryReformulateAgent` resolves referential pronouns from `chat_messages`, `QueryClassificationAgent` gates `greet` / `out_of_scope` / `in_scope`, and `QueryDecisionAgent` routes across `database`, `documents`, and `research` (`normal_qa` vs. `agent`) — jumping straight to `ppt_generation` on direct styling/edit requests when the source data flag (`sql_required`, `rag_required`, or `research_required`) is `False`.
+- **Layers 1 & 2 (Two-Stage Schema Filtering & Verification):** `schema_input` produces a compact `table(col dtype PK/FK)[rows]` skeleton; `SchemaFilterAgent` trims it to only the relevant tables and columns before `QueryVerifyAgent` decides `SCHEMA_MATCH` vs. `RETRIEVAL_REQUIRED`.
+- **Layers 3 & 4 (`sqlglot` AST Guardrails & Centralized Self-Healing Repair):** `RetrievalAgent`, `SQLWriterAgent`, and `SQLRepairAgent` all validate generated queries through `validate_sql.py` (`sqlglot` AST read-only check, up to 3 retries). Any search SQL or master SQL execution error routes into the shared `sql_repair` node before continuing or terminating gracefully (`NOT_FOUND` / `SQL_EXECUTION_FAILED`).
+- **Hybrid Document RAG & Web Research:** `documents` queries run PostgreSQL `tsvector`/`ts_rank` exact keyword search followed by `pgvector` cosine similarity (`gemini-embedding-2`) for both Q&A (`KnowledgeAnswerAgent`) and slide planning; `research` queries invoke the OpenRouter `ResearchAgent` (`RESEARCH_LLM_MODEL`, default `perplexity/sonar`), returning directly to chat (`normal_qa`) or feeding `slide_planning` (`agent`).
+- **Layer 6 (Unified SlideSpec Planner-Compiler):** `SlidePlanningAgent` resolves blank vs. populated slides with `GetJSONCode` and `is_empty_slide` (Case 1 `previous` vs. Case 2 `current`), selects exact `template_components` from PostgreSQL, and passes `{content, picked_components, fallback?}` to `PPTGenerationAgent`. On fallback (`FALLBACK_DOCUMENTS_NOT_PROVIDED`), slide rendering is skipped cleanly; otherwise `PPTGenerationAgent` live-streams **SlideSpec JSON** via the provider-agnostic Responses API (`stream_responses_api`) and persists slides on **AWS EBS** (`backend/storage/workspace/{user_id}/{project_id}/slides/{uuid}.json`) with `manifest.json` kept in sync.
+- **Per-Agent Model Configuration (`models.py`):** Centralizes endpoint, model, API key, temperature, token budget, and reasoning settings per agent in `AGENT_MODELS`, allowing Groq (`openai/gpt-oss-120b`), OpenRouter planning/research models, and dedicated Responses API SSE streaming overrides to be configured independently via `.env`.
 
 ---
 
@@ -279,7 +267,8 @@ flowchart TD
 | | **AWS EBS** | Persistent block storage for templates, slide JSONs, uploaded PDFs, & workflow logs |
 | | **Vercel** | Frontend hosting for [kelo-stats.vercel.app](https://kelo-stats.vercel.app/) |
 | | **Docker Compose + Caddy** | Containerized deployment with automatic Let's Encrypt HTTPS & unbuffered SSE |
-| **Databases** | **PostgreSQL + pgvector** | App metadata, chat history, and semantic vector similarity search |
+| **Security & Guardrails** | **`sqlglot` AST Validator** | Enforces strictly read-only SQL execution across PostgreSQL, MySQL, and Oracle |
+| **Databases** | **PostgreSQL + pgvector** | App metadata, chat history, full-text `tsvector` keyword search, and semantic vector search |
 | | **MySQL & Oracle DB** | Supported connected enterprise customer databases |
 | | **SQLAlchemy** | Unified connection pooling and multi-dialect query execution |
 | **Authentication** | **Custom JWT Auth** | `bcrypt` password hashing + `PyJWT` access & refresh tokens |
@@ -291,4 +280,4 @@ flowchart TD
 
 **KeloStats** redefines how organizations interact with enterprise databases and unstructured knowledge repositories. By eliminating the manual pipeline of data extraction, SQL debugging, chart crafting, and slide formatting, KeloStats turns hours of tedious work into a seamless conversational interaction.
 
-With its **self-healing multi-agent architecture**, **strict read-only safety guardrails**, and **unified planner-compiler presentation engine**, KeloStats delivers reliable, boardroom-ready intelligence directly from raw enterprise data—fast, accurate, and secure.
+With its **two-stage schema filtering**, **`sqlglot` read-only AST guardrails**, **self-healing SQL repair**, **multi-source routing** (`database`, `documents`, `research`), and **live-streamed SlideSpec JSON presentation engine**, KeloStats delivers reliable, boardroom-ready intelligence directly from raw enterprise data—fast, accurate, and secure.
