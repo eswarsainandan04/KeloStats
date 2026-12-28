@@ -1,8 +1,19 @@
-# 📊 KeloStats — An Intelligent AI Copilot for Data-Driven Presentation Creation
-
 <div align="center">
 
-[![Live App](https://img.shields.io/badge/Live%20Demo-kelo--stats.vercel.app-FF5148?style=for-the-badge&logo=vercel&logoColor=white)](https://kelo-stats.vercel.app/)
+<img src="screenshots/logo.png" alt="KeloStats" width="380" />
+
+<br /><br />
+
+<img src="screenshots/demo.gif" alt="KeloStats Demo" width="840" />
+
+<br /><br />
+
+<a href="https://kelo-stats.vercel.app/"><img src="https://img.shields.io/badge/Live%20Demo-FF5148?style=for-the-badge&logo=vercel&logoColor=white" alt="Live Demo" /></a>
+&nbsp;&nbsp;&nbsp;&nbsp;
+<a href="https://drive.google.com/file/d/11CPhRe6IRulLsai1I568_CGTITEKQYOI/view?usp=sharing"><img src="https://img.shields.io/badge/Demo%20Video-1E293B?style=for-the-badge&logo=googledrive&logoColor=white" alt="Demo Video" /></a>
+
+<br /><br />
+
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.110+-009688.svg?style=flat&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
 [![Next.js](https://img.shields.io/badge/Next.js-16-black.svg?style=flat&logo=next.js&logoColor=white)](https://nextjs.org/)
 [![LangGraph](https://img.shields.io/badge/Orchestration-LangGraph-blueviolet.svg?style=flat)](https://github.com/langchain-ai/langgraph)
@@ -11,28 +22,9 @@
 [![Docker](https://img.shields.io/badge/Docker-Compose%20%2B%20Caddy-2496ED.svg?style=flat&logo=docker&logoColor=white)](https://www.docker.com/)
 [![License](https://img.shields.io/badge/License-Proprietary-red.svg?style=flat)]()
 
-**Transforming natural language queries into verified SQL, real-time data visualizations, conversational analytics, and dynamic boardroom-grade 16:9 slide decks.**
+**An Intelligent AI Copilot for Data-Driven Presentation Creation** — transforming natural language queries into verified SQL, real-time data visualizations, conversational analytics, and dynamic boardroom-grade 16:9 slide decks.
 
 </div>
-
----
-
-## Live Demo
-
-- **Live Application:** [https://kelo-stats.vercel.app/](https://kelo-stats.vercel.app/)
-- **Full HD Demo Video (`02:29`, Google Drive):** [Watch on Google Drive](https://drive.google.com/file/d/11CPhRe6IRulLsai1I568_CGTITEKQYOI/view?usp=sharing)
-
-<p align="center">
-  <a href="https://drive.google.com/file/d/11CPhRe6IRulLsai1I568_CGTITEKQYOI/view?usp=sharing">
-    <img src="screenshots/editor.png" alt="Watch KeloStats Full Demo on Google Drive" width="880" />
-  </a>
-  <br />
-  <a href="https://drive.google.com/file/d/11CPhRe6IRulLsai1I568_CGTITEKQYOI/view?usp=sharing"><b>Watch Full HD Video on Google Drive</b></a>
-  &nbsp;|&nbsp;
-  <a href="https://kelo-stats.vercel.app/"><b>Open Live App (kelo-stats.vercel.app)</b></a>
-</p>
-
-> **What's shown in the demo:** Ask mode listing live database tables → Agent mode building a multi-table SQL (`WITH` CTE + `FULL OUTER JOIN`) line-chart dashboard slide without specifying a chart type → inline PowerPoint-style canvas editing → PDF policy RAG slide generation → live web research comparison slide.
 
 ---
 
