@@ -84,13 +84,7 @@ Common bottlenecks include:
       <p><i>Interact in natural language to query metrics, request slide redesigns, and get instant answers.</i></p>
     </td>
   </tr>
-  <tr>
-    <td colspan="2" align="center" valign="top">
-      <h4>5. Dynamic 16:9 Slide Canvas</h4>
-      <img src="screenshots/editor.png" alt="Slide Editor" width="720" />
-      <p><i>Real-time editable canvas rendering responsive 16:9 vector SVG visualizations and typography.</i></p>
-    </td>
-  </tr>
+
 </table>
 
 ---
