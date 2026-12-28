@@ -1,4 +1,4 @@
-# 📊 KeloStats — Enterprise Multi-Agent AI Analytics & Presentation Engine
+# 📊 KeloStats — An Intelligent AI Copilot for Data-Driven Presentation Creation
 
 <div align="center">
 
