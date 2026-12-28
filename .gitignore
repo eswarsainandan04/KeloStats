@@ -59,9 +59,10 @@ backend/app/services/agents/nodes/data/
 backend/*.pptx
 backend/slide3_dump.html
 backend/canvas_screenshot.png
-# Local file storage folders (do NOT ignore app/core/storage python code)
-/backend/storage/
-backend/storage/
+# Local file storage folders (allow templates/ only, ignore user uploads/workspaces)
+/backend/storage/*
+!/backend/storage/templates/
+!/backend/storage/templates/**
 !backend/app/core/storage/
 !backend/app/core/storage/*.py
 

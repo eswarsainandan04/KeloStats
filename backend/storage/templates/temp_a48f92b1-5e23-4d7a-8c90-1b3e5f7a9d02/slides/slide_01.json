@@ -1,0 +1,35 @@
+{
+  "slide_number": 1,
+  "variant": "cover",
+  "showDotCluster": false,
+  "background": "#FFFFFF",
+  "canvas": {
+    "width": 1920,
+    "height": 1080
+  },
+  "components": [
+    {
+      "id": "cover_main",
+      "type": "cover",
+      "position": {
+        "x": 166,
+        "y": 210,
+        "width": 980,
+        "height": 620,
+        "zIndex": 1
+      },
+      "alignment": {
+        "align": "left",
+        "verticalAlign": "center"
+      },
+      "content": {
+        "title": "Pitch Deck",
+        "companyName": "Ingoude Company",
+        "author": "HARPER RUSSO",
+        "subtitle": "ANNUAL STRATEGIC GROWTH & ENTERPRISE PLAN • 2026",
+        "accentWidth": 137,
+        "align": "left"
+      }
+    }
+  ]
+}

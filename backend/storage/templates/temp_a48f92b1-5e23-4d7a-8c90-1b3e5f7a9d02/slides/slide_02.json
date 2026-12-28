@@ -1,0 +1,72 @@
+{
+  "slide_number": 2,
+  "variant": "content",
+  "showDotCluster": true,
+  "background": "#FFFFFF",
+  "canvas": {
+    "width": 1920,
+    "height": 1080
+  },
+  "components": [
+    {
+      "id": "toc_header",
+      "type": "header",
+      "position": {
+        "x": 122,
+        "y": 119,
+        "width": 1500,
+        "height": 150,
+        "zIndex": 1
+      },
+      "alignment": {
+        "align": "left",
+        "verticalAlign": "top"
+      },
+      "content": {
+        "title": "Table of Contents",
+        "showAccentBar": true,
+        "accentWidth": 137,
+        "titleSize": 52,
+        "align": "left"
+      }
+    },
+    {
+      "id": "toc_items",
+      "type": "toc",
+      "position": {
+        "x": 122,
+        "y": 331,
+        "width": 1580,
+        "height": 580,
+        "zIndex": 1
+      },
+      "alignment": {
+        "align": "left",
+        "verticalAlign": "top"
+      },
+      "content": {
+        "fontSize": 32,
+        "rowGap": 92,
+        "showDividers": false,
+        "items": [
+          {
+            "number": "01.",
+            "title": "Executive Summary & Market Opportunity"
+          },
+          {
+            "number": "02.",
+            "title": "Product Architecture & Technology"
+          },
+          {
+            "number": "03.",
+            "title": "Financial Trajectory & Traction"
+          },
+          {
+            "number": "04.",
+            "title": "Strategic Roadmap & Execution Plan"
+          }
+        ]
+      }
+    }
+  ]
+}
