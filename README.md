@@ -78,7 +78,13 @@ Common bottlenecks include:
       <p><i>Interact in natural language to query metrics, request slide redesigns, and get instant answers.</i></p>
     </td>
   </tr>
-
+  <tr>
+    <td colspan="2" align="center" valign="top">
+      <h4>5. Live SQL Generation & 16:9 Slide Canvas</h4>
+      <img src="screenshots/sql_canvas.png" alt="Live SQL Generation and 16:9 Slide Canvas" width="780" />
+      <p><i>Real-time editable 16:9 slide generated directly from live read-only SQL — showing the Copilot workflow steps, executed query, KPI cards, bar chart, and data table.</i></p>
+    </td>
+  </tr>
 </table>
 
 ---
