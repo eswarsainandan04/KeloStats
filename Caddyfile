@@ -1,0 +1,16 @@
+# ==============================================================================
+# KeloStats Backend - Caddy Reverse Proxy (Automatic HTTPS + SSE Streaming)
+# Set DOMAIN_NAME (e.g. api.yourdomain.com or <EC2-IP-WITH-DASHES>.sslip.io)
+# for automatic Let's Encrypt HTTPS. Defaults to :80 (HTTP) when unset.
+# ==============================================================================
+
+{$DOMAIN_NAME::80} {
+    request_body {
+        max_size 50MB
+    }
+
+    reverse_proxy backend:8000 {
+        # Disable response buffering so live SSE slide & Copilot streams flush immediately
+        flush_interval -1
+    }
+}
