@@ -5,7 +5,10 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
 from app.core.storage import get_storage
-from app.services.agents.models import apply_reasoning_param, get_agent_config, resolve_chat_endpoint
+from app.services.agents.models import (
+    get_agent_config,
+    resolve_responses_endpoint,
+)
 from app.services.connectors import app_db_engine
 from app.services.presentations.components import (
     format_components_as_text,
@@ -15,7 +18,7 @@ from app.services.presentations.components import (
 )
 from app.services.presentations.live_streaming import (
     live_stream_broker,
-    stream_openrouter_completion,
+    stream_responses_api,
 )
 from app.services.presentations.manager import (
     GetJSONCode,
@@ -329,15 +332,20 @@ def PPTGenerationAgent(
         .replace("{{user_query}}", cleaned_query)
     )
 
-    # 5. Call configured LLM over OpenRouter SSE streaming (strict JSON mode)
+    # 5. Call configured Responses API endpoint over SSE streaming (all config strictly from .env)
     llm_cfg = get_agent_config("ppt_generation_agent")
-    api_key = str(llm_cfg["API_KEY"])
-    model = str(llm_cfg["MODEL_NAME"])
-    endpoint_url = resolve_chat_endpoint(llm_cfg["BASE_URL"])
-    reasoning_param = apply_reasoning_param({}, llm_cfg).get("reasoning")
-
+    api_key = str(llm_cfg["API_KEY"]).strip()
+    model = str(llm_cfg["MODEL_NAME"]).strip()
+    base_url = str(llm_cfg["BASE_URL"]).strip()
+    if not base_url:
+        raise ValueError("PPT_GENERATION_LLM_BASE_URL is not set in environment or .env file.")
+    if not model:
+        raise ValueError("PPT_GENERATION_LLM_MODEL is not set in environment or .env file.")
     if not api_key:
-        raise ValueError("LLM_API_KEY is not set in environment or .env file.")
+        raise ValueError("PPT_GENERATION_LLM_API_KEY is not set in environment or .env file.")
+
+    endpoint_url = resolve_responses_endpoint(base_url)
+    reasoning_cfg = llm_cfg.get("REASONING") if isinstance(llm_cfg.get("REASONING"), dict) else None
 
     stream_uid = resolve_user_id(project_id=project_id, user_id=user_id)
     stream_enabled = bool(project_id and stream_uid)
@@ -365,19 +373,18 @@ def PPTGenerationAgent(
 
     print(
         f"[*] [PPTGenerationAgent] Live streaming Slide {slide_number} "
-        f"(model={model}, stream_enabled={stream_enabled})"
+        f"(model={model}, endpoint={endpoint_url}, stream_enabled={stream_enabled})"
     )
 
     try:
-        raw_content, usage = stream_openrouter_completion(
+        raw_content, usage = stream_responses_api(
             endpoint_url=endpoint_url,
             api_key=api_key,
             model=model,
-            messages=[{"role": "user", "content": populated_prompt}],
+            input_text=populated_prompt,
             temperature=llm_cfg["TEMPERATURE"],
-            max_tokens=llm_cfg["MAX_TOKENS"],
-            reasoning=reasoning_param,
-            response_format={"type": "json_object"},
+            max_output_tokens=llm_cfg["MAX_TOKENS"],
+            reasoning=reasoning_cfg,
             on_chunk=_on_stream_chunk,
             timeout_seconds=120.0,
         )

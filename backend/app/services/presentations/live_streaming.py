@@ -1,36 +1,17 @@
 """
-Live Slide JSON Streaming Service (OpenRouter SSE + In-Memory Pub/Sub Broker)
-=============================================================================
+Live Slide JSON Streaming Service (Responses API SSE + In-Memory Pub/Sub Broker)
+================================================================================
 
-Implements real-time, low-latency slide streaming following OpenRouter's
-official Chat Completions Streaming SSE specification:
-
-OpenRouter Streaming Specification (https://openrouter.ai/docs/api-reference/streaming):
-1. Endpoint: POST https://openrouter.ai/api/v1/chat/completions
-2. Request body: include `"stream": true` (and optional `"response_format": {"type": "json_object"}`).
-   - Note: OpenRouter automatically includes `usage` statistics in the final chunk;
-     deprecated `stream_options.include_usage` is intentionally omitted.
-3. Headers:
-   - `Authorization: Bearer <OPENROUTER_API_KEY>`
-   - `Content-Type: application/json`
-   - `Accept: text/event-stream`
-   - `HTTP-Referer` / `X-OpenRouter-Title` (optional OpenRouter attribution headers)
-4. SSE Parsing Rules:
-   - Skip empty lines and SSE comment/keep-alive lines starting with `:`
-     (e.g., `: OPENROUTER PROCESSING`, `: ping`).
-   - Data lines begin with `data:`; stop reading on `data: [DONE]`.
-   - Extract incremental text from `choices[0].delta.content`.
-   - Capture final token accounting from `chunk["usage"]`.
-5. Two-Stage Error Handling:
-   - Pre-stream errors: HTTP status != 200 (parsed as JSON `error.message`).
-   - Mid-stream errors: HTTP 200 SSE chunk containing a top-level `"error"` object.
+Streams Responses API SSE events (`response.output_text.delta`,
+`response.output_text.done`, `response.completed`, `response.incomplete`,
+`response.failed`) directly to connected frontend clients through an
+in-memory thread-safe pub/sub broker.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
-import os
 import threading
 import time
 from dataclasses import dataclass
@@ -53,57 +34,47 @@ def _make_channel_key(user_id: str, project_id: str) -> ChannelKey:
     return (str(user_id or "").strip(), str(project_id or "").strip())
 
 
-def stream_openrouter_completion(
+def stream_responses_api(
     endpoint_url: str,
     api_key: str,
     model: str,
-    messages: List[Dict[str, Any]],
+    input_text: str,
     temperature: Optional[float] = None,
-    max_tokens: Optional[int] = None,
+    max_output_tokens: Optional[int] = None,
     reasoning: Optional[Dict[str, Any]] = None,
-    response_format: Optional[Dict[str, Any]] = None,
     on_chunk: Optional[Callable[[str], None]] = None,
     timeout_seconds: float = 120.0,
 ) -> Tuple[str, Dict[str, Any]]:
     """
-    Streams a Chat Completions response from OpenRouter (or any OpenAI-compatible
-    endpoint) over SSE, invoking `on_chunk(delta)` immediately as each token arrives.
+    Streams a Responses API call over SSE from the configured endpoint URL.
 
-    Returns:
-        (full_raw_text, usage_dict)
+    Emits incremental text deltas from `response.output_text.delta` events
+    and terminates on `response.completed`, `response.incomplete`, or `response.failed`.
     """
+    if not endpoint_url:
+        raise ValueError("Endpoint URL is not configured for live streaming.")
     if not api_key:
-        raise ValueError("LLM_API_KEY is not set in environment or .env file.")
+        raise ValueError("API key is not configured for live streaming.")
+    if not model:
+        raise ValueError("Model name is not configured for live streaming.")
 
     headers: Dict[str, str] = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
         "Accept": "text/event-stream",
-        "User-Agent": "Kelostats-Agent/1.0",
     }
-
-    # Optional OpenRouter attribution headers
-    referer = os.getenv("OPENROUTER_HTTP_REFERER") or os.getenv("APP_URL")
-    app_title = os.getenv("OPENROUTER_APP_TITLE") or "Kelostats"
-    if referer:
-        headers["HTTP-Referer"] = referer
-    if app_title:
-        headers["X-OpenRouter-Title"] = app_title
-        headers["X-Title"] = app_title
 
     payload: Dict[str, Any] = {
         "model": model,
-        "messages": messages,
+        "input": input_text,
         "stream": True,
     }
     if temperature is not None:
         payload["temperature"] = temperature
-    if max_tokens is not None:
-        payload["max_tokens"] = max_tokens
+    if max_output_tokens is not None:
+        payload["max_output_tokens"] = max_output_tokens
     if reasoning is not None:
         payload["reasoning"] = reasoning
-    if response_format:
-        payload["response_format"] = response_format
 
     timeout = httpx.Timeout(
         connect=15.0,
@@ -114,10 +85,10 @@ def stream_openrouter_completion(
 
     chunks: List[str] = []
     usage: Dict[str, Any] = {}
+    current_event: Optional[str] = None
 
     with httpx.Client(timeout=timeout) as client:
         with client.stream("POST", endpoint_url, headers=headers, json=payload) as response:
-            # 1. Pre-stream error handling (HTTP status != 200)
             if response.status_code != 200:
                 raw_err = response.read().decode("utf-8", errors="replace")
                 err_msg = raw_err
@@ -130,19 +101,19 @@ def stream_openrouter_completion(
                         err_msg = err_obj
                 except Exception:
                     pass
-                raise RuntimeError(f"OpenRouter API Error [{response.status_code}]: {err_msg}")
+                raise RuntimeError(f"Streaming API Error [{response.status_code}]: {err_msg}")
 
-            # 2. Mid-stream SSE line-by-line parsing
             for line in response.iter_lines():
                 if not line:
+                    current_event = None
                     continue
 
                 stripped = line.strip()
-                if not stripped:
+                if not stripped or stripped.startswith(":"):
                     continue
 
-                # Skip SSE keep-alive/processing comments (e.g. ": OPENROUTER PROCESSING")
-                if stripped.startswith(":"):
+                if stripped.startswith("event:"):
+                    current_event = stripped[6:].strip()
                     continue
 
                 if not stripped.startswith("data:"):
@@ -151,43 +122,59 @@ def stream_openrouter_completion(
                 data_str = stripped[5:].strip()
                 if not data_str:
                     continue
-
                 if data_str == "[DONE]":
                     break
 
                 try:
                     event_obj = json.loads(data_str)
                 except json.JSONDecodeError:
-                    # Ignore malformed partial lines safely without breaking the stream
                     continue
 
-                # Check for mid-stream OpenRouter error payload
-                err_obj = event_obj.get("error")
-                if err_obj:
+                event_type = str(event_obj.get("type") or current_event or "")
+
+                if event_type in ("response.failed", "error"):
+                    err_obj = event_obj.get("error") or (
+                        (event_obj.get("response") or {}).get("error")
+                    )
                     if isinstance(err_obj, dict):
                         code = err_obj.get("code", "unknown")
                         message = err_obj.get("message", "Unknown streaming error")
-                        raise RuntimeError(f"Mid-stream OpenRouter Error [{code}]: {message}")
-                    raise RuntimeError(f"Mid-stream OpenRouter Error: {err_obj}")
+                        raise RuntimeError(f"Mid-stream Error [{code}]: {message}")
+                    raise RuntimeError(f"Mid-stream Error: {err_obj or event_obj}")
 
-                # Capture usage stats automatically returned by OpenRouter
-                if isinstance(event_obj.get("usage"), dict) and event_obj["usage"]:
-                    usage = event_obj["usage"]
-
-                choices = event_obj.get("choices") or []
-                if not choices:
-                    continue
-
-                delta_obj = choices[0].get("delta") or {}
-                content_delta = delta_obj.get("content")
-                if content_delta:
-                    chunks.append(content_delta)
-                    if on_chunk is not None:
-                        try:
-                            on_chunk(content_delta)
-                        except Exception as cb_err:
-                            # Never abort LLM generation if a downstream live listener errors
-                            print(f"[!] [live_streaming] on_chunk callback warning: {cb_err}")
+                if event_type == "response.output_text.delta":
+                    delta_text = event_obj.get("delta")
+                    if delta_text:
+                        chunks.append(delta_text)
+                        if on_chunk is not None:
+                            try:
+                                on_chunk(delta_text)
+                            except Exception as cb_err:
+                                print(f"[!] [live_streaming] on_chunk callback warning: {cb_err}")
+                elif event_type == "response.output_text.done":
+                    if not chunks and event_obj.get("text"):
+                        done_text = str(event_obj["text"])
+                        chunks.append(done_text)
+                        if on_chunk is not None:
+                            try:
+                                on_chunk(done_text)
+                            except Exception as cb_err:
+                                print(f"[!] [live_streaming] on_chunk callback warning: {cb_err}")
+                elif event_type in ("response.completed", "response.incomplete"):
+                    resp_obj = event_obj.get("response") or {}
+                    raw_usage = resp_obj.get("usage")
+                    if isinstance(raw_usage, dict) and raw_usage:
+                        input_tokens = raw_usage.get("input_tokens") or raw_usage.get("prompt_tokens") or 0
+                        output_tokens = raw_usage.get("output_tokens") or raw_usage.get("completion_tokens") or 0
+                        total_tokens = raw_usage.get("total_tokens") or (input_tokens + output_tokens)
+                        usage = {
+                            "input_tokens": input_tokens,
+                            "output_tokens": output_tokens,
+                            "prompt_tokens": input_tokens,
+                            "completion_tokens": output_tokens,
+                            "total_tokens": total_tokens,
+                        }
+                    break
 
     return "".join(chunks), usage
 
@@ -462,7 +449,6 @@ async def slide_live_event_stream(
     )
 
     try:
-        # Confirm connection immediately so clients detect active streaming state
         yield format_sse_event(
             "connected",
             {
@@ -473,7 +459,6 @@ async def slide_live_event_stream(
             },
         )
 
-        # Replay any active in-progress stream buffer for seamless mid-stream reconnects
         snapshot = live_stream_broker.get_active_snapshot(
             user_id=user_id,
             project_id=project_id,
@@ -513,7 +498,6 @@ async def slide_live_event_stream(
             except asyncio.TimeoutError:
                 if request is not None and await request.is_disconnected():
                     break
-                # Standard SSE comment keep-alive (matches OpenRouter keep-alive convention)
                 yield ": ping\n\n"
                 continue
 
@@ -528,7 +512,7 @@ async def slide_live_event_stream(
 __all__ = [
     "LiveSlideStreamBroker",
     "live_stream_broker",
-    "stream_openrouter_completion",
+    "stream_responses_api",
     "slide_live_event_stream",
     "format_sse_event",
 ]

@@ -18,9 +18,9 @@ DEFAULT_BASE_URL = os.getenv("LLM_BASE_URL", "https://api.groq.com/openai/v1")
 DEFAULT_MODEL_NAME = os.getenv("LLM_MODEL", "openai/gpt-oss-120b")
 
 # Specialized Overrides (if specified in .env)
-PPT_BASE_URL = os.getenv("PPT_GENERATION_LLM_BASE_URL", "https://openrouter.ai/api/v1/chat/completions")
-PPT_MODEL = os.getenv("PPT_GENERATION_LLM_MODEL", "z-ai/glm-5.3-flash")
-PPT_API_KEY = os.getenv("PPT_GENERATION_LLM_API_KEY", DEFAULT_API_KEY)
+PPT_BASE_URL = os.getenv("PPT_GENERATION_LLM_BASE_URL", "")
+PPT_MODEL = os.getenv("PPT_GENERATION_LLM_MODEL", "")
+PPT_API_KEY = os.getenv("PPT_GENERATION_LLM_API_KEY", "")
 
 PLANNING_BASE_URL = os.getenv("PLANNING_LLM_BASE_URL", "https://openrouter.ai/api/v1/chat/completions")
 PLANNING_MODEL = os.getenv("PLANNING_LLM_MODEL", "z-ai/glm-5.3-flash")
@@ -256,6 +256,15 @@ def resolve_chat_endpoint(base_url: str) -> str:
     return clean if clean.endswith("/chat/completions") else f"{clean}/chat/completions"
 
 
+def resolve_responses_endpoint(base_url: str) -> str:
+    clean = str(base_url).rstrip("/")
+    if clean.endswith("/responses"):
+        return clean
+    if clean.endswith("/chat/completions"):
+        return f"{clean[:-len('/chat/completions')]}/responses"
+    return f"{clean}/responses"
+
+
 def apply_reasoning_param(payload: Dict[str, Any], llm_cfg: Dict[str, Any]) -> Dict[str, Any]:
     """Applies provider-compatible reasoning parameters from models.py."""
     reasoning = llm_cfg.get("REASONING")
@@ -305,6 +314,7 @@ __all__ = [
     "AGENT_MODELS",
     "get_agent_config",
     "resolve_chat_endpoint",
+    "resolve_responses_endpoint",
     "apply_reasoning_param",
     "build_llm_payload",
     "DEFAULT_API_KEY",

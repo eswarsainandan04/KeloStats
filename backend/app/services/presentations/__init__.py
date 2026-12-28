@@ -42,7 +42,7 @@ from .live_streaming import (
     format_sse_event,
     live_stream_broker,
     slide_live_event_stream,
-    stream_openrouter_completion,
+    stream_responses_api,
 )
 
 __all__ = [
@@ -83,7 +83,7 @@ __all__ = [
     # Live Streaming
     "LiveSlideStreamBroker",
     "live_stream_broker",
-    "stream_openrouter_completion",
+    "stream_responses_api",
     "slide_live_event_stream",
     "format_sse_event",
 ]
