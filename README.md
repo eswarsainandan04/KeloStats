@@ -2,12 +2,13 @@
 
 <div align="center">
 
+[![Live App](https://img.shields.io/badge/Live%20Demo-kelo--stats.vercel.app-FF5148?style=for-the-badge&logo=vercel&logoColor=white)](https://kelo-stats.vercel.app/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.110+-009688.svg?style=flat&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
-[![Next.js](https://img.shields.io/badge/Next.js-14.0+-black.svg?style=flat&logo=next.js&logoColor=white)](https://nextjs.org/)
+[![Next.js](https://img.shields.io/badge/Next.js-16-black.svg?style=flat&logo=next.js&logoColor=white)](https://nextjs.org/)
 [![LangGraph](https://img.shields.io/badge/Orchestration-LangGraph-blueviolet.svg?style=flat)](https://github.com/langchain-ai/langgraph)
+[![AWS EC2](https://img.shields.io/badge/AWS-EC2%20%7C%20RDS%20%7C%20EBS-FF9900.svg?style=flat&logo=amazonaws&logoColor=white)](https://aws.amazon.com/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-pgvector-336791.svg?style=flat&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
-[![Supabase](https://img.shields.io/badge/Supabase-Auth%20%26%20S3-3ECF8E.svg?style=flat&logo=supabase&logoColor=white)](https://supabase.com/)
-[![Docker](https://img.shields.io/badge/Docker-Compose-2496ED.svg?style=flat&logo=docker&logoColor=white)](https://www.docker.com/)
+[![Docker](https://img.shields.io/badge/Docker-Compose%20%2B%20Caddy-2496ED.svg?style=flat&logo=docker&logoColor=white)](https://www.docker.com/)
 [![License](https://img.shields.io/badge/License-Proprietary-red.svg?style=flat)]()
 
 **Transforming natural language queries into verified SQL, real-time data visualizations, conversational analytics, and dynamic boardroom-grade 16:9 slide decks.**
@@ -16,7 +17,26 @@
 
 ---
 
-## 🎯 1. Project Agenda & Problem Solving
+## Live Demo
+
+- **Live Application:** [https://kelo-stats.vercel.app/](https://kelo-stats.vercel.app/)
+- **Full Product Demo Video (`02:29`):** [Watch `demo/final_demo.mp4`](demo/final_demo.mp4)
+
+<p align="center">
+  <a href="demo/final_demo.mp4">
+    <img src="screenshots/editor.png" alt="Watch KeloStats Live Demo (02:29)" width="820" />
+  </a>
+  <br />
+  <a href="demo/final_demo.mp4"><b>Click to watch the full demo (<code>demo/final_demo.mp4</code>)</b></a>
+  &nbsp;|&nbsp;
+  <a href="https://kelo-stats.vercel.app/"><b>Open Live App (kelo-stats.vercel.app)</b></a>
+</p>
+
+> **What's shown in the demo:** Ask mode listing live database tables → Agent mode building a multi-table SQL (`WITH` CTE + `FULL OUTER JOIN`) line-chart dashboard slide without specifying a chart type → inline PowerPoint-style canvas editing → PDF policy RAG slide generation → live web research comparison slide.
+
+---
+
+## 1. Project Agenda & Problem Solving
 
 ### The Problem
 In modern enterprises, data is trapped in relational databases (PostgreSQL, MySQL, Oracle) and unstructured documents. Extracting insights requires technical SQL expertise, while communicating those findings to executives demands hours of manual slide building in PowerPoint. 
@@ -31,7 +51,7 @@ Common bottlenecks include:
 
 1. **Self-Healing Text-to-SQL:** Automatically extracts database schemas, resolves ambiguous entities via targeted retrieval, writes dialect-compliant queries, and self-repairs failed SQL up to 3 iterative cycles.
 2. **Strict Guardrails:** Enforces read-only database execution to guarantee enterprise database integrity.
-3. **Decoupled Planner-Compiler Presentation Engine:** Translates raw database records and document insights into spatial slide layout plans (1920×1080 canvas), compiling them into pure 16:9 vector SVG slides stored in Supabase S3 / local storage.
+3. **Decoupled Planner-Compiler Presentation Engine:** Translates raw database records and document insights into spatial slide layout plans (1920×1080 canvas), compiling them into live-streamed SlideSpec JSON rendered on AWS EBS persistent storage (with optional S3-compatible mode).
 4. **Context-Aware Slide Adaptation:** Intelligently inherits visual themes from previous slides for blank canvases (Case 1) or refines active components on content slides (Case 2).
 5. **Hybrid Document & Knowledge RAG:** Combines pgvector semantic search (powered by Gemini embeddings) and BM25 hybrid ranking over unstructured documents with structured relational database analytics.
 
@@ -66,7 +86,7 @@ Common bottlenecks include:
   </tr>
   <tr>
     <td colspan="2" align="center" valign="top">
-      <h4>5. Dynamic 16:9 Slide Canvas & Editor</h4>
+      <h4>5. Dynamic 16:9 Slide Canvas</h4>
       <img src="screenshots/editor.png" alt="Slide Editor" width="720" />
       <p><i>Real-time editable canvas rendering responsive 16:9 vector SVG visualizations and typography.</i></p>
     </td>
@@ -242,7 +262,7 @@ flowchart TD
   - **SlidePlanningAgent:** Computes non-overlapping spatial bounding boxes on a `1920×1080` canvas for both SQL and document RAG sources without CSS/markup distractions. Adapts dynamically via `slide_type` (Case 1: theme inheritance from previous slide vs. Case 2: content modification).
   - **PPTGenerationAgent:** Compiles structured JSON layout plans and template SVGs into pure 16:9 vector SVG markup (`viewBox="0 0 1920 1080"`).
   - **Fallback Handling:** Gracefully handles missing document knowledge without breaking the generation pipeline.
-- **Layer 7 (Storage & Persistence):** Slides are uniquely keyed via UUIDs in Supabase S3 / local storage under `workspace/{user_id}/{project_id}/slides/{uuid}.svg` and synchronized dynamically through `manifest.json`.
+- **Layer 7 (Storage & Persistence):** Slides are uniquely keyed via UUIDs on **AWS EBS** persistent volume storage (`backend/storage/workspace/{user_id}/{project_id}/slides/{uuid}.json`) and synchronized dynamically through `manifest.json`.
 
 ---
 
@@ -250,24 +270,26 @@ flowchart TD
 
 | Category | Technology | Purpose |
 |---|---|---|
-| **Frontend** | **Next.js 14 (App Router)** | Modern full-stack React framework with SSR and responsive UI |
+| **Frontend** | **Next.js 16 (App Router)** | Modern full-stack React framework deployed on **Vercel** |
 | | **TypeScript** | Type-safe enterprise frontend code |
 | | **Tailwind CSS** | Modern styling, theme gradients, and responsive layout |
-| | **Lucide React** | Clean, accessible UI icons |
-| **Backend & API** | **FastAPI** | High-performance asynchronous Python REST API |
+| | **FontAwesome (`react-icons`)** | Clean, accessible UI icons |
+| **Backend & API** | **FastAPI** | High-performance asynchronous Python REST API & SSE streaming |
 | | **Uvicorn** | ASGI web server implementation |
 | | **Pydantic v2** | Data validation and settings management |
 | **Multi-Agent Engine** | **LangGraph** | Stateful cyclical graph orchestration with branching decision logic |
-| | **LangChain Core** | Agent abstraction, prompt management, and tool integration |
-| **AI & Inference** | **Groq Cloud / OpenRouter** | Ultra-low latency inference (`llama-3.3-70b-versatile`, `gpt-oss-120b`, `glm-5.3-flash`) |
+| **AI & Inference** | **Groq Cloud / OpenRouter** | Low-latency inference & Responses API SSE streaming (`openai/gpt-oss-120b`, etc.) |
 | | **Google Gemini API** | Cloud dense vector embeddings (`gemini-embedding-2`) for hybrid RAG |
-| **Databases** | **PostgreSQL + pgvector** | Metadata, chat history, and semantic vector similarity search |
+| **Cloud & Infrastructure** | **AWS EC2** | Hosts containerized FastAPI backend with Caddy reverse proxy |
+| | **AWS RDS (PostgreSQL + `pgvector`)** | Private VPC managed database for users, metadata, chat history, & vector embeddings |
+| | **AWS EBS** | Persistent block storage for templates, slide JSONs, uploaded PDFs, & workflow logs |
+| | **Vercel** | Frontend hosting for [kelo-stats.vercel.app](https://kelo-stats.vercel.app/) |
+| | **Docker Compose + Caddy** | Containerized deployment with automatic Let's Encrypt HTTPS & unbuffered SSE |
+| **Databases** | **PostgreSQL + pgvector** | App metadata, chat history, and semantic vector similarity search |
 | | **MySQL & Oracle DB** | Supported connected enterprise customer databases |
 | | **SQLAlchemy** | Unified connection pooling and multi-dialect query execution |
-| **Auth & Cloud Storage** | **Supabase Auth (GoTrue)** | JWT-based authentication and secure session tokens |
-| | **Supabase Storage (S3)** | S3-compatible cloud storage for presentations, SVG slides, & documents |
-| **Visuals & Slides** | **Pure 16:9 Vector SVG** | Standard widescreen presentations (`viewBox="0 0 1920 1080"`) with zero CSS collisions |
-| **DevOps & Containers**| **Docker & Docker Compose** | Containerized deployment with hot reloading and cloud service binding |
+| **Authentication** | **Custom JWT Auth** | `bcrypt` password hashing + `PyJWT` access & refresh tokens |
+| **Visuals & Export** | **16:9 SlideSpec JSON + `pptxgenjs` / `jsPDF`** | Live-streamed editable React canvas with client-side `.pptx` and PDF export |
 
 ---
 
