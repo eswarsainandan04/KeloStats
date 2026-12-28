@@ -50,7 +50,13 @@ def load_slides_from_storage(user_id: str, project_id: str) -> List[Dict[str, An
             try:
                 raw_content = storage.read_text(storage_key)
                 title = item.get("title") or item.get("name") or f"Slide {s_num}"
-                is_svg = storage_key.endswith(".svg")
+                parsed_json = None
+                try:
+                    candidate = json.loads(raw_content)
+                    if isinstance(candidate, dict):
+                        parsed_json = candidate
+                except Exception:
+                    parsed_json = None
 
                 slides.append({
                     "slide_number": s_num,
@@ -59,36 +65,32 @@ def load_slides_from_storage(user_id: str, project_id: str) -> List[Dict[str, An
                     "title": title,
                     "storage_key": storage_key,
                     "s3_key": storage_key,
-                    "content_type": "image/svg+xml" if is_svg else "text/plain",
+                    "content_type": "application/json",
                     "is_blank_slide": bool(item.get("is_blank_slide", False)),
-                    "raw_svg": raw_content,
+                    "json": parsed_json,
                 })
             except Exception as read_err:
                 print(f"[SlideRender] [-] Error reading slide {storage_key}: {read_err}")
 
-    # Fallback if manifest returned empty: discover SVG/slide files in storage directly
-    # SVG files take priority over other slide files
+    # Fallback if manifest returned empty: discover slide files in storage directly
     if not slides:
         prefix = f"workspace/{clean_uid}/{clean_pid}/slides/"
         try:
             all_keys = storage.list_files(prefix=prefix)
-
-            svg_keys = sorted([k for k in all_keys if k.endswith(".svg") and not k.endswith("/")])
-            fallback_slide_keys = sorted([k for k in all_keys if not k.endswith(".svg") and not k.endswith("/")])
-
-            # Build stem -> key dict; SVG overrides fallback files
-            stem_to_key: dict = {}
-            for k in fallback_slide_keys:
-                stem_to_key[Path(k).stem] = k
-            for k in svg_keys:
-                stem_to_key[Path(k).stem] = k  # SVG wins
-
-            slide_keys = sorted(stem_to_key.values())
+            slide_keys = sorted([k for k in all_keys if k.endswith(".json") and not k.endswith("/")])
+            if not slide_keys:
+                slide_keys = sorted([k for k in all_keys if not k.endswith("/")])
 
             for idx, key in enumerate(slide_keys, start=1):
                 raw_content = storage.read_text(key)
                 filename = Path(key).name
-                is_svg = key.endswith(".svg")
+                parsed_json = None
+                try:
+                    candidate = json.loads(raw_content)
+                    if isinstance(candidate, dict):
+                        parsed_json = candidate
+                except Exception:
+                    parsed_json = None
                 title = f"Slide {idx}"
 
                 slides.append({
@@ -98,9 +100,9 @@ def load_slides_from_storage(user_id: str, project_id: str) -> List[Dict[str, An
                     "title": title,
                     "storage_key": key,
                     "s3_key": key,
-                    "content_type": "image/svg+xml" if is_svg else "text/plain",
+                    "content_type": "application/json",
                     "is_blank_slide": False,
-                    "raw_svg": raw_content,
+                    "json": parsed_json,
                 })
         except Exception as scan_err:
             print(f"[SlideRender] [-] Error scanning storage slides fallback: {scan_err}")
@@ -122,11 +124,10 @@ def create_blank_slide(
     after_slide: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
-    Dynamically generates and inserts a pure blank SVG slide:
-    1. Adds slide entry to manifest.json with UUID.svg filename (ordering maintained).
-    2. Reads and formats blank_slide.svg template.
-    3. Saves SVG to storage under workspace/{user_id}/{project_id}/slides/{UUID}.svg.
-    4. Returns updated slide metadata.
+    Dynamically generates and inserts a pure blank JSON slide:
+    1. Adds slide entry to manifest.json with UUID.json filename (ordering maintained).
+    2. Saves blank SlideSpec JSON to storage under workspace/{user_id}/{project_id}/slides/{UUID}.json.
+    3. Returns updated slide metadata.
     """
     clean_uid = str(user_id or "").strip()
     clean_pid = str(project_id or "").strip()
@@ -134,57 +135,48 @@ def create_blank_slide(
     if not clean_uid or not clean_pid:
         raise ValueError("user_id and project_id are required.")
 
-    # 1. Add slide entry to manifest with .svg extension and is_blank_slide=True
-    new_svg_filename = f"{uuid.uuid4()}.svg"
+    # 1. Add slide entry to manifest with .json extension and is_blank_slide=True
+    new_json_filename = f"{uuid.uuid4()}.json"
     slide_filename, next_slide_num, updated_manifest = add_slide_to_manifest(
         user_id=clean_uid,
         project_id=clean_pid,
         after_count=after_slide,
-        new_filename=new_svg_filename,
+        new_filename=new_json_filename,
         is_blank_slide=True
     )
 
-    # 2. Read SVG template
-    pages_dir = Path(__file__).resolve().parent.parent / "pages"
-    template_path = pages_dir / "blank_slide.svg"
+    # 2. Build blank SlideSpec JSON
+    blank_spec: Dict[str, Any] = {
+        "slide_number": next_slide_num,
+        "variant": "content",
+        "showDotCluster": True,
+        "background": "#FFFFFF",
+        "canvas": {"width": 1920, "height": 1080},
+        "components": [],
+    }
+    blank_json_str = json.dumps(blank_spec, indent=2)
 
-    fallback_svg = f"""<svg viewBox="0 0 1920 1080" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" font-family="Arial, Helvetica, sans-serif"><rect width="1920" height="1080" fill="#FFFFFF"/></svg>"""
-
-    if template_path.exists():
-        try:
-            template_text = template_path.read_text(encoding="utf-8")
-            fmt_num_2d = f"{int(next_slide_num):02d}"
-            fmt_num = str(next_slide_num)
-            blank_svg = (
-                template_text
-                .replace("{next_slide_num:02d}", fmt_num_2d)
-                .replace("{{next_slide_num:02d}}", fmt_num_2d)
-                .replace("{next_slide_num}", fmt_num)
-                .replace("{{next_slide_num}}", fmt_num)
-            )
-        except Exception as fmt_err:
-            print(f"[SlideRender] [!] Warning formatting blank slide template: {fmt_err}")
-            blank_svg = fallback_svg
-    else:
-        blank_svg = fallback_svg
-
-    # 3. Save pure SVG to storage
+    # 3. Save JSON to storage
     storage_key = f"workspace/{clean_uid}/{clean_pid}/slides/{slide_filename}"
     storage = get_storage()
-    storage.create(key=storage_key, data=blank_svg.encode("utf-8"), content_type="image/svg+xml; charset=utf-8")
-    print(f"[SlideRender] [+] Successfully saved new blank SVG slide to storage: {storage_key}")
+    storage.create(
+        key=storage_key,
+        data=blank_json_str.encode("utf-8"),
+        content_type="application/json; charset=utf-8",
+    )
+    print(f"[SlideRender] [+] Successfully saved new blank JSON slide to storage: {storage_key}")
 
     return {
         "status": "success",
-        "message": f"Successfully created pure blank white slide {next_slide_num}",
+        "message": f"Successfully created blank JSON slide {next_slide_num}",
         "slide_number": next_slide_num,
         "filename": slide_filename,
         "name": f"Slide {next_slide_num}",
         "storage_key": storage_key,
         "s3_key": storage_key,
-        "content_type": "image/svg+xml",
+        "content_type": "application/json",
         "is_blank_slide": True,
-        "raw_svg": blank_svg,
+        "json": blank_spec,
         "total_slides": len(updated_manifest)
     }
 
@@ -262,14 +254,13 @@ def upload_slide_content(
 
     s_num = slide_number or 1
     target_filename = filename
-    content_str = (slide_content or kwargs.get("content") or kwargs.get("svg_code") or kwargs.get("code") or "").strip()
-    is_svg = "<svg" in content_str.lower()
+    content_str = (slide_content or kwargs.get("content") or kwargs.get("code") or "").strip()
 
     if not target_filename:
         target_filename = get_slide_filename_by_count(clean_uid, clean_pid, s_num)
 
     if not target_filename:
-        target_filename = f"{uuid.uuid4()}.svg"
+        target_filename = f"{uuid.uuid4()}.json"
         add_slide_to_manifest(
             user_id=clean_uid,
             project_id=clean_pid,
@@ -277,7 +268,7 @@ def upload_slide_content(
             new_filename=target_filename
         )
 
-    content_type = "image/svg+xml; charset=utf-8" if (is_svg or (target_filename and target_filename.endswith(".svg"))) else "text/plain; charset=utf-8"
+    content_type = "application/json; charset=utf-8" if target_filename.endswith(".json") else "text/plain; charset=utf-8"
 
     storage = get_storage()
     storage_key = f"workspace/{clean_uid}/{clean_pid}/slides/{target_filename}"

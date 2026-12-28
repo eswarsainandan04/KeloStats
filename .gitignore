@@ -37,10 +37,15 @@ node_modules/
 **/.next/
 *.tsbuildinfo
 
-# Scratch & Temporary Testing Folders (CRITICAL)
+# Scratch, Demo, Editing & Temporary Folders (CRITICAL)
 scratch/
 **/scratch/
 backend/scratch/
+demo/
+**/demo/
+editing/
+frontend/app copy/
+backend/app/services/connectors/schema/output/db_*
 
 # Runtime Logs, Test Dumps, Storage & Media
 backend/logs/llm_logs/
@@ -49,6 +54,7 @@ backend/app/logs/llm_logs/
 *.log
 backend/data/*.json
 backend/app/services/agents/data/
+backend/app/services/agents/nodes/data/
 **/agents/data/
 backend/*.pptx
 backend/slide3_dump.html

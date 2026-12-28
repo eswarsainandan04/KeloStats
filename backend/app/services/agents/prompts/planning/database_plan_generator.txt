@@ -1,50 +1,27 @@
-You are the slide planner agent.
-Observe the {{slide_type}} slide:
-{{svg_code}}
+You are a presentation content planner.
+Goal: Turn Retrieved Database Rows into accurate 16:9 slide Markdown and pick the best components from Available Components Menu.
 
-User Query: {{user_query}}
+User Query:
+{{user_query}}
 
-Remember: {{slide_info}}
+Slide Rule: {{slide_info}}
 
-RETRIEVED DATABASE ROWS:
+{{slide_type}} Slide JSON:
+{{slide_json}}
+
+Available Components Menu:
+{{menu}}
+
+Retrieved Database Rows:
 {{retrived_rows}}
 
-STRICT RULES:
-1. 100% ZERO HALLUCINATION: Generate content strictly from the retrieved rows. Do not invent, assume, or add your own data or outside information.
-2. PURE JSON SKELETON ONLY: Output only valid JSON. Do not include any styling, colors, CSS, or HTML markup. Focus only on component types, bounding box positions, and content data.
-3. CANVAS & POSITIONS: Assume a standard 1920x1080 canvas. Every position must be a bounding box with coordinates: {"x": number, "y": number, "width": number, "height": number}. Components must not overlap.
-
-OUTPUT FORMAT (Respond with pure JSON only, matching this structure):
+Rules:
+- Zero hallucination: use ONLY numbers, labels, and facts present in Retrieved Database Rows. If `total_rows_count` exceeds shown rows, label clearly (e.g., Top N of total) and never invent missing sums.
+- Format large numbers cleanly (e.g., 35.8K, 48.7M, 9.8B).
+- Fit 16:9 layout: use up to 15-30 points for trend/bar charts, keep tables compact (max 8-10 rows), and group long-tail categories under `Others` if present.
+- Pick 2 to 6 exact component names from Available Components Menu.
+- Return ONLY valid JSON with exact keys:
 {
-  "canvas": {
-    "width": 1920,
-    "height": 1080
-  },
-  "components": [
-    {
-      "component": "title",
-      "position": {
-        "x": 80,
-        "y": 60,
-        "width": 1760,
-        "height": 80
-      },
-      "content": "The total sales"
-    },
-    {
-      "component": "dashboard",
-      "position": {
-        "x": 80,
-        "y": 180,
-        "width": 1100,
-        "height": 700
-      },
-      "content": {
-        "x_label": "Month",
-        "y_label": "Total Sales",
-        "x_data": ["Jan", "Feb", "Mar"],
-        "y_data": [12000, 15000, 18000]
-      }
-    }
-  ]
+  "content": "## Slide Title\n\n- **Metric**: value\n\n| Column | Value |\n| --- | --- |\n| Item | 123 |",
+  "picked_components": ["header", "kpi_card", "bar_chart"]
 }

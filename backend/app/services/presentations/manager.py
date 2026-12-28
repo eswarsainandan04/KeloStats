@@ -134,7 +134,10 @@ def fetch_workspace_history_from_storage(user_id: str) -> List[Dict[str, Any]]:
 
             if pdata["slide_count"] == 0:
                 slides_prefix = f"workspace/{clean_user_id}/{pid}/slides/"
-                slide_files = [f for f in all_files if f.startswith(slides_prefix) and f.endswith(".svg")]
+                slide_files = [
+                    f for f in all_files
+                    if f.startswith(slides_prefix) and f.endswith(".json")
+                ]
                 pdata["slide_count"] = len(slide_files)
 
             pptx_key = f"workspace/{clean_user_id}/{pid}/presentation.pptx"
@@ -198,8 +201,12 @@ def create_workspace(
     if not clean_user_id or not clean_template_id:
         raise ValueError("user_id and template_id are required.")
 
-    # Determine source: strictly "database" or "documents"
-    if clean_col_id and not clean_db_id:
+    # Determine source: 'database', 'documents', or 'research'
+    if source in ("research", "web", "web_research"):
+        eff_source = "research"
+        clean_db_id = None
+        clean_col_id = None
+    elif clean_col_id and not clean_db_id:
         eff_source = "documents"
     elif clean_db_id and not clean_col_id:
         eff_source = "database"
@@ -295,15 +302,21 @@ def get_workspace(project_id: str, user_id: Optional[str] = None) -> Optional[Di
         return dict(row) if row else None
 
 
-def _extract_svg_only(text: str) -> str:
-    """Extracts pure <svg ... </svg> from text, discarding any outer wrappers."""
+def _extract_json_only(text: str) -> str:
+    """Extracts pure JSON object { ... } from text, discarding any outer wrappers."""
     if not text:
         return ""
-    start_idx = text.find("<svg")
-    end_idx = text.rfind("</svg>")
+    cleaned = text.strip()
+    start_idx = cleaned.find("{")
+    end_idx = cleaned.rfind("}")
     if start_idx != -1 and end_idx != -1 and end_idx > start_idx:
-        return text[start_idx:end_idx + 6].strip()
-    return text.strip()
+        candidate = cleaned[start_idx:end_idx + 1].strip()
+        try:
+            json.loads(candidate)
+            return candidate
+        except Exception:
+            return candidate
+    return cleaned
 
 
 def is_empty_slide(
@@ -335,10 +348,10 @@ def is_empty_slide(
     return not bool(slide_code and slide_code.strip())
 
 
-def GetSVGCode(project_id: str, slide_number: int, user_id: Optional[str] = None) -> str:
+def GetJSONCode(project_id: str, slide_number: int, user_id: Optional[str] = None) -> str:
     """
-    Retrieves the raw SVG slide code from the configured storage adapter.
-    Guarantees pure SVG is returned.
+    Retrieves the raw slide JSON spec from the configured storage adapter.
+    Guarantees pure JSON string is returned.
     """
     if not project_id or slide_number < 1:
         return ""
@@ -352,7 +365,7 @@ def GetSVGCode(project_id: str, slide_number: int, user_id: Optional[str] = None
                 uid = str(ws.get("user_id") or "").strip()
                 tmpl_id = str(ws.get("template_id") or "").strip()
         except Exception as ws_err:
-            print(f"[!] Warning fetching workspace in GetSVGCode: {ws_err}")
+            print(f"[!] Warning fetching workspace in GetJSONCode: {ws_err}")
 
     if not uid:
         return ""
@@ -360,18 +373,18 @@ def GetSVGCode(project_id: str, slide_number: int, user_id: Optional[str] = None
     storage = get_storage()
     slides_prefix = f"workspace/{uid}/{project_id}/slides/"
 
-    # 1. First priority: Check direct SVG slide files in workspace (slide_01.svg, slide_1.svg)
-    direct_svg_candidates = [
-        f"{slides_prefix}slide_{slide_number:02d}.svg",
-        f"{slides_prefix}slide_{slide_number}.svg",
+    # 1. First priority: Check direct JSON slide files in workspace (slide_01.json, slide_1.json)
+    direct_json_candidates = [
+        f"{slides_prefix}slide_{slide_number:02d}.json",
+        f"{slides_prefix}slide_{slide_number}.json",
     ]
-    for svg_key in direct_svg_candidates:
+    for json_key in direct_json_candidates:
         try:
-            if storage.exists(svg_key):
-                svg_text = storage.read_text(svg_key)
-                if svg_text.strip() and "<svg" in svg_text.lower():
-                    print(f"[+] [GetSVGCode] Loaded Slide {slide_number} from direct SVG: {svg_key}")
-                    return _extract_svg_only(svg_text)
+            if storage.exists(json_key):
+                json_text = storage.read_text(json_key)
+                if json_text.strip().startswith("{"):
+                    print(f"[+] [GetJSONCode] Loaded Slide {slide_number} from direct JSON: {json_key}")
+                    return _extract_json_only(json_text)
         except Exception:
             pass
 
@@ -386,27 +399,26 @@ def GetSVGCode(project_id: str, slide_number: int, user_id: Optional[str] = None
                 if int(item.get("count", 0)) == slide_number:
                     filename = item.get("filename")
                     if filename:
-                        # Check if a .svg sibling exists (e.g., UUID.svg)
+                        # Check if a .json sibling exists (e.g., UUID.json)
                         base_name = filename.rsplit(".", 1)[0]
-                        svg_sibling = f"{slides_prefix}{base_name}.svg"
-                        if storage.exists(svg_sibling):
-                            svg_text = storage.read_text(svg_sibling)
-                            if svg_text.strip() and "<svg" in svg_text.lower():
-                                print(f"[+] [GetSVGCode] Loaded Slide {slide_number} from SVG sibling: {svg_sibling}")
-                                return _extract_svg_only(svg_text)
+                        json_sibling = f"{slides_prefix}{base_name}.json"
+                        if storage.exists(json_sibling):
+                            json_text = storage.read_text(json_sibling)
+                            if json_text.strip():
+                                print(f"[+] [GetJSONCode] Loaded Slide {slide_number} from JSON sibling: {json_sibling}")
+                                return _extract_json_only(json_text)
 
-                        # If filename itself exists
+                        # If filename itself exists and contains JSON
                         target_key = f"{slides_prefix}{filename}"
                         if storage.exists(target_key):
                             raw_text = storage.read_text(target_key)
-                            if raw_text.strip():
-                                if "<svg" in raw_text.lower():
-                                    print(f"[+] [GetSVGCode] Loaded Slide {slide_number} ({filename}) from storage: {target_key}")
-                                    return _extract_svg_only(raw_text)
+                            if raw_text.strip().startswith("{"):
+                                print(f"[+] [GetJSONCode] Loaded Slide {slide_number} ({filename}) from storage: {target_key}")
+                                return _extract_json_only(raw_text)
     except Exception as m_err:
-        print(f"[!] Warning checking manifest in GetSVGCode: {m_err}")
+        print(f"[!] Warning checking manifest in GetJSONCode: {m_err}")
 
-    # 3. Third priority: Check template SVG in storage
+    # 3. Third priority: Check template JSON in storage
     if not tmpl_id:
         try:
             ws = get_workspace(project_id=project_id)
@@ -417,16 +429,16 @@ def GetSVGCode(project_id: str, slide_number: int, user_id: Optional[str] = None
 
     if tmpl_id:
         tmpl_candidates = [
-            f"templates/{tmpl_id}/slides/slide_{slide_number:02d}.svg",
-            f"templates/{tmpl_id}/slides/slide_{slide_number}.svg",
+            f"templates/{tmpl_id}/slides/slide_{slide_number:02d}.json",
+            f"templates/{tmpl_id}/slides/slide_{slide_number}.json",
         ]
         for tmpl_key in tmpl_candidates:
             try:
                 if storage.exists(tmpl_key):
-                    svg_text = storage.read_text(tmpl_key)
-                    if svg_text.strip() and "<svg" in svg_text.lower():
-                        print(f"[+] [GetSVGCode] Loaded Slide {slide_number} from template SVG: {tmpl_key}")
-                        return _extract_svg_only(svg_text)
+                    json_text = storage.read_text(tmpl_key)
+                    if json_text.strip().startswith("{"):
+                        print(f"[+] [GetJSONCode] Loaded Slide {slide_number} from template JSON: {tmpl_key}")
+                        return _extract_json_only(json_text)
             except Exception:
                 pass
 
@@ -441,17 +453,18 @@ def update_workspace_source(
     user_id: Optional[str] = None
 ) -> Dict[str, Any]:
     """
-    Updates the workspace source mode to either 'database' or 'documents':
-    - When source == 'database': saves database_id and erases collection_id (sets to NULL).
-    - When source == 'documents': saves collection_id and erases database_id (sets to NULL).
+    Updates the workspace source mode to 'database', 'documents', or 'research':
+    - When source == 'database': saves database_id and sets collection_id to NULL.
+    - When source == 'documents': saves collection_id and sets database_id to NULL.
+    - When source == 'research': sets both database_id and collection_id to NULL.
     """
     clean_pid = str(project_id or "").strip()
     clean_source = str(source or "").strip().lower()
 
     if not clean_pid:
         raise ValueError("project_id is required.")
-    if clean_source not in ("database", "documents"):
-        raise ValueError("Invalid source. Must be either 'database' or 'documents'.")
+    if clean_source not in ("database", "documents", "research"):
+        raise ValueError("Invalid source. Must be 'database', 'documents', or 'research'.")
 
     # Verify project exists
     existing = get_workspace(project_id=clean_pid, user_id=user_id)
@@ -461,7 +474,10 @@ def update_workspace_source(
     clean_db_id = str(database_id).strip() if database_id else None
     clean_col_id = str(collection_id).strip() if collection_id else None
 
-    if clean_source == "database":
+    if clean_source == "research":
+        final_db_id = None
+        final_col_id = None
+    elif clean_source == "database":
         final_db_id = clean_db_id or existing.get("database_id")
         final_col_id = None
     else:
@@ -596,7 +612,7 @@ def list_user_workspaces(user_id: str) -> List[Dict[str, Any]]:
             t.template_name,
             t.category as template_category
         FROM workspace w
-        LEFT JOIN user_databases d ON w.database_id = d.db_id
+        LEFT JOIN user_databases d ON w.database_id = d.database_id
         LEFT JOIN user_collections c ON w.collection_id = c.collection_id
         LEFT JOIN templates t ON w.template_id = t.template_id
         WHERE CAST(w.user_id AS TEXT) = :user_id
@@ -621,7 +637,7 @@ def list_user_workspaces(user_id: str) -> List[Dict[str, Any]]:
             t.template_name,
             t.category as template_category
         FROM workspace w
-        LEFT JOIN user_databases d ON w.database_id = d.db_id
+        LEFT JOIN user_databases d ON w.database_id = d.database_id
         LEFT JOIN user_collections c ON w.collection_id = c.collection_id
         LEFT JOIN templates t ON w.template_id = t.template_id
         WHERE CAST(w.user_id AS TEXT) = :user_id
@@ -633,6 +649,7 @@ def list_user_workspaces(user_id: str) -> List[Dict[str, Any]]:
             try:
                 rows = conn.execute(query_sql_with_mode, {"user_id": clean_user_id}).fetchall()
             except Exception:
+                conn.rollback()
                 rows = conn.execute(query_sql_basic, {"user_id": clean_user_id}).fetchall()
             for r in rows:
                 db_map[r.project_id] = dict(r._mapping)
@@ -653,14 +670,17 @@ def list_user_workspaces(user_id: str) -> List[Dict[str, Any]]:
         default_name = pid.replace("project_", "Project ").replace("_", " ").title()
         project_name = d_info.get("project_name") or default_name
 
+        db_source = str(d_info.get("source") or "").strip().lower()
         has_db = bool(d_info.get("database_id"))
         has_col = bool(d_info.get("collection_id"))
-        if has_db and not has_col:
+        if db_source in ("database", "documents", "research"):
+            item_source = db_source
+        elif has_db and not has_col:
             item_source = "database"
         elif has_col and not has_db:
             item_source = "documents"
         else:
-            item_source = d_info.get("source") if d_info.get("source") in ("database", "documents") else "database"
+            item_source = "database"
 
         folder_path = s_info.get("storage_folder") or f"workspace/{clean_user_id}/{pid}/"
 

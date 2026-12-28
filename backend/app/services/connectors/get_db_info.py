@@ -20,12 +20,12 @@ def fetch_database_info(database_id: str) -> Dict[str, Any]:
         SELECT database_type, host, port, username, password,
                database_name, schema_name, service_name, ssl_mode
         FROM user_databases
-        WHERE db_id = :db_id OR db_id = :raw_id
+        WHERE database_id = :database_id OR database_id = :raw_id
         LIMIT 1;
     """)
 
     with app_db_engine.connect() as conn:
-        row = conn.execute(query, {"db_id": formatted_id, "raw_id": clean_id}).fetchone()
+        row = conn.execute(query, {"database_id": formatted_id, "raw_id": clean_id}).fetchone()
 
     if not row:
         raise ValueError(f"Database with id '{database_id}' not found in user_databases table.")

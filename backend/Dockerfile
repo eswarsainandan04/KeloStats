@@ -30,6 +30,9 @@ RUN pip install --no-cache-dir --upgrade pip && \
 # Copy the rest of the backend application code
 COPY . /app/
 
+# Ensure persistent mount target directories exist
+RUN mkdir -p /app/storage /app/app/logs
+
 # Expose backend port
 EXPOSE 8000
 

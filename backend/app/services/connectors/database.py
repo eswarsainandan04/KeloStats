@@ -48,7 +48,7 @@ def save_user_database_credential(
     clean_display = (display_name or "").strip() or (database_name or "").strip() or (service_name or "").strip() or f"{database_type.capitalize()} DB"
 
     check_sql = text("""
-        SELECT db_id FROM user_databases
+        SELECT database_id FROM user_databases
         WHERE user_id = :user_id
           AND database_type = :database_type
           AND host = :host
@@ -86,12 +86,13 @@ def save_user_database_credential(
                     ssl_mode = :ssl_mode,
                     display_name = COALESCE(NULLIF(:display_name, ''), display_name),
                     updated_at = :updated_at
-                WHERE db_id = :db_id
+                WHERE database_id = :database_id
             """)
-            conn.execute(update_sql, {**params, "db_id": existing_id})
+            conn.execute(update_sql, {**params, "database_id": existing_id})
             conn.commit()
             return {
                 "db_id": str(existing_id),
+                "database_id": str(existing_id),
                 "action": "updated",
                 "message": f"Existing {database_type.capitalize()} database credentials updated successfully."
             }
@@ -100,19 +101,20 @@ def save_user_database_credential(
             generated_id = f"db_{uuid.uuid4()}"
             insert_sql = text("""
                 INSERT INTO user_databases (
-                    db_id, user_id, database_type, database_name,
+                    database_id, user_id, database_type, database_name,
                     host, port, username, password,
                     schema_name, service_name, ssl_mode, display_name, created_at, updated_at
                 ) VALUES (
-                    :db_id, :user_id, :database_type, :database_name,
+                    :database_id, :user_id, :database_type, :database_name,
                     :host, :port, :username, :password,
                     :schema_name, :service_name, :ssl_mode, :display_name, :created_at, :updated_at
                 )
             """)
-            conn.execute(insert_sql, {**params, "db_id": generated_id, "created_at": now})
+            conn.execute(insert_sql, {**params, "database_id": generated_id, "created_at": now})
             conn.commit()
             return {
                 "db_id": generated_id,
+                "database_id": generated_id,
                 "action": "created",
                 "message": f"New {database_type.capitalize()} database credentials saved successfully."
             }

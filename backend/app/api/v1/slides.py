@@ -1,7 +1,7 @@
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from fastapi.responses import Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 
 from app.core.auth import get_current_user_id
@@ -9,6 +9,7 @@ from app.services.presentations import (
     create_blank_slide,
     delete_slide,
     load_slides_from_storage,
+    slide_live_event_stream,
     upload_slide_content,
 )
 
@@ -238,3 +239,41 @@ def upload_slide_endpoint(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to upload slide: {str(exc)}"
         )
+
+
+@router.get("/workspace/slides/live_stream", summary="Live SSE stream of LLM slide JSON generation")
+async def stream_live_slide_endpoint(
+    request: Request,
+    project_id: str = Query(..., description="Project ID"),
+    user_id: Optional[str] = Query(None, description="User ID"),
+    slide_number: Optional[int] = Query(None, description="Optional slide number filter"),
+    authenticated_user_id: str = Depends(get_current_user_id),
+):
+    """
+    Opens a low-latency Server-Sent Events (SSE) stream that pushes live JSON
+    token deltas directly from OpenRouter as PPTGenerationAgent generates a slide.
+    Guarded by verified JWT authentication via Depends(get_current_user_id).
+    """
+    effective_user_id = str(authenticated_user_id or user_id or "").strip()
+    pid = str(project_id or "").strip()
+
+    if not effective_user_id or not pid:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="user_id and project_id are required parameters.",
+        )
+
+    return StreamingResponse(
+        slide_live_event_stream(
+            user_id=effective_user_id,
+            project_id=pid,
+            request=request,
+            slide_number=slide_number,
+        ),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )

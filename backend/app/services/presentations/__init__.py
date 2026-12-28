@@ -1,5 +1,5 @@
 from .manager import (
-    GetSVGCode,
+    GetJSONCode,
     is_empty_slide,
     copy_template_files,
     create_workspace,
@@ -31,10 +31,23 @@ from .layouts import (
     get_template_preview_image,
     get_template_slides_data,
 )
+from .components import (
+    format_components_as_text,
+    get_component_menu,
+    get_picked_components,
+    get_template_id_by_project,
+)
+from .live_streaming import (
+    LiveSlideStreamBroker,
+    format_sse_event,
+    live_stream_broker,
+    slide_live_event_stream,
+    stream_openrouter_completion,
+)
 
 __all__ = [
     # Manager
-    "GetSVGCode",
+    "GetJSONCode",
     "is_empty_slide",
     "create_workspace",
     "create_workspace_folder",
@@ -62,4 +75,15 @@ __all__ = [
     "get_all_templates",
     "get_template_preview_image",
     "get_template_slides_data",
+    # Components
+    "get_template_id_by_project",
+    "get_component_menu",
+    "get_picked_components",
+    "format_components_as_text",
+    # Live Streaming
+    "LiveSlideStreamBroker",
+    "live_stream_broker",
+    "stream_openrouter_completion",
+    "slide_live_event_stream",
+    "format_sse_event",
 ]

@@ -1,0 +1,78 @@
+import { DEFAULT_BORDERS } from "./borders";
+import { DEFAULT_COLORS } from "./color";
+import { DEFAULT_FONTS } from "./font";
+import { DEFAULT_PARAGRAPH } from "./paragraph";
+
+export const DEFAULT_CHART = {
+  palette: DEFAULT_COLORS.chartPalette,
+  bordered: true,
+  card: {
+    backgroundColor: DEFAULT_COLORS.background,
+    borderColor: DEFAULT_COLORS.border,
+    borderWidth: DEFAULT_BORDERS.card.borderWidth,
+    padding: DEFAULT_PARAGRAPH.padding.chartCard,
+    boxShadow: DEFAULT_BORDERS.card.shadow,
+  },
+  common: {
+    animationDuration: 400,
+    tooltipBg: DEFAULT_COLORS.tooltipBg,
+    gridColor: DEFAULT_COLORS.grid,
+    axisBorderColor: DEFAULT_COLORS.borderStrong,
+    tickColor: DEFAULT_COLORS.textSecondary,
+    legendTextColor: DEFAULT_COLORS.textSecondary,
+    datalabelColor: DEFAULT_COLORS.textPrimary,
+    legendPosition: "top" as const,
+    legendAlign: "end" as const,
+    sizes: DEFAULT_FONTS.sizes.chart,
+  },
+  bar: {
+    horizontal: false,
+    stacked: false,
+    showValues: true,
+    borderRadius: DEFAULT_BORDERS.chart.barBorderRadius,
+    maxBarThicknessHorizontal: 56,
+    maxBarThicknessVertical: 92,
+    legendBoxWidth: 14,
+    legendBoxHeight: 14,
+    datalabelOffset: 4,
+    paddingTopWithValues: 28,
+    paddingTopDefault: 8,
+    paddingRightHorizontal: 48,
+    paddingRightDefault: 12,
+  },
+  line: {
+    smooth: true,
+    area: false,
+    showValues: false,
+    borderWidth: DEFAULT_BORDERS.chart.lineWidth,
+    tensionSmooth: 0.35,
+    tensionSharp: 0,
+    pointRadius: DEFAULT_BORDERS.chart.pointRadius,
+    pointHoverRadius: DEFAULT_BORDERS.chart.pointHoverRadius,
+    pointBorderWidth: DEFAULT_BORDERS.chart.pointBorderWidth,
+    pointBackgroundColor: DEFAULT_COLORS.white,
+    gradientHeight: 420,
+    gradientTopAlpha: "44",
+    gradientBottomAlpha: "00",
+    legendBoxWidth: 16,
+    datalabelOffset: 6,
+    paddingTopWithValues: 28,
+    paddingTopDefault: 10,
+    paddingRightDefault: 16,
+  },
+  pie: {
+    doughnut: true,
+    cutout: "62%",
+    showPercentages: true,
+    minPercentLabel: 6,
+    borderColor: DEFAULT_COLORS.white,
+    borderWidth: DEFAULT_BORDERS.chart.pieBorderWidth,
+    hoverOffset: 8,
+    legendPosition: "right" as const,
+    legendBoxSize: 16,
+    legendPadding: 18,
+    datalabelColor: DEFAULT_COLORS.white,
+  },
+} as const;
+
+export type DefaultChart = typeof DEFAULT_CHART;

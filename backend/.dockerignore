@@ -14,6 +14,11 @@ htmlcov/
 .vscode/
 .idea/
 
+# Environment secrets (passed at runtime via env_file, never baked into image)
+.env
+.env.*
+!.env.example
+
 # Local logs & storage cache
 logs/llm_logs/*.txt
 /storage/

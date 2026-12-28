@@ -17,6 +17,7 @@ psycopg2-binary>=2.9.9
 pymysql>=1.1.0
 cryptography>=42.0.0
 oracledb>=2.1.0
+sqlglot>=25.0.0
 
 # Cloud Object Storage (Supabase S3 Compatible API)
 boto3>=1.34.0

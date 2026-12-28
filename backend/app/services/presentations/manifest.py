@@ -36,8 +36,8 @@ def save_manifest(
 
     Re-indexes all items so counts are strictly sequential 1..N:
     [
-        {"filename": "UUID.svg", "count": 1},
-        {"filename": "UUID.svg", "count": 2}
+        {"filename": "UUID.json", "count": 1},
+        {"filename": "UUID.json", "count": 2}
     ]
     """
     if not user_id or not project_id:
@@ -72,7 +72,7 @@ def load_manifest(
     AUTO-MIGRATION:
     If manifest.json does not exist yet for this project, automatically:
     1. Scans existing slide files in workspace/{user_id}/{project_id}/slides/
-    2. Converts any numeric filenames (slide_01.svg) to UUID filenames (<uuid>.svg)
+    2. Converts any numeric filenames (slide_01.json) to UUID filenames (<uuid>.json)
     3. Generates the initial manifest.json
     4. Persists it to storage and returns the ordered list.
     """
@@ -105,18 +105,18 @@ def load_manifest(
         print(f"[-] [Manifest] Error listing slides: {list_err}")
         found_keys = []
 
-    slide_svg_files = [
+    slide_json_files = [
         Path(k).name for k in found_keys
-        if k.endswith(".svg") and not k.endswith("/")
+        if k.endswith(".json") and not k.endswith("/")
     ]
     slide_other_files = [
         Path(k).name for k in found_keys
-        if not k.endswith(".svg") and not k.endswith("/")
+        if not k.endswith(".json") and not k.endswith("/")
     ]
 
-    # Prioritize SVG files if available
-    preferred_ext = ".svg"
-    slide_files = slide_svg_files if slide_svg_files else slide_other_files
+    # Prioritize JSON slide files
+    preferred_ext = ".json"
+    slide_files = slide_json_files if slide_json_files else slide_other_files
 
     if not slide_files:
         print(f"[!] [Manifest] No slide files found in storage for {project_id}.")
@@ -145,13 +145,13 @@ def load_manifest(
 
     manifest_entries: List[Dict[str, Any]] = []
 
-    # Rename numeric slide files to UUID filenames in storage
+    # Rename numeric slide files to UUID.json filenames in storage
     for orig_num, old_filename in numeric_files:
-        file_ext = ".svg" if old_filename.endswith(".svg") else preferred_ext
+        file_ext = ".json" if old_filename.endswith(".json") else preferred_ext
         new_uuid_name = f"{uuid.uuid4()}{file_ext}"
         old_key = f"{slides_prefix}{old_filename}"
         new_key = f"{slides_prefix}{new_uuid_name}"
-        content_type = "image/svg+xml; charset=utf-8"
+        content_type = "application/json; charset=utf-8"
 
         try:
             old_data = storage.read(old_key)
@@ -204,7 +204,7 @@ def add_slide_to_manifest(
     :return: (new_filename, assigned_count, updated_manifest)
     """
     manifest = load_manifest(user_id, project_id)
-    slide_filename = new_filename or f"{uuid.uuid4()}.svg"
+    slide_filename = new_filename or f"{uuid.uuid4()}.json"
 
     new_item = {
         "filename": slide_filename,
@@ -245,7 +245,7 @@ def delete_slide_from_manifest(
 ) -> Tuple[Optional[str], List[Dict[str, Any]]]:
     """
     Deletes a slide from storage and updates manifest.json without renaming any remaining files:
-    - slide_identifier: Can be integer slide count (e.g. 3), string count ("3"), or string filename ("UUID.svg").
+    - slide_identifier: Can be integer slide count (e.g. 3), string count ("3"), or string filename ("UUID.json").
     - Deletes only workspace/{user_id}/{project_id}/slides/{target_filename} from storage.
     - Re-indexes remaining slides count: 1..N in manifest.json.
 
@@ -270,7 +270,7 @@ def delete_slide_from_manifest(
         # Match by filename (exact or without extension)
         if (
             item_fname.lower() == ident_str.lower()
-            or item_fname.lower() == f"{ident_str.lower()}.svg"
+            or item_fname.lower() == f"{ident_str.lower()}.json"
             or Path(item_fname).stem.lower() == ident_str.lower()
         ):
             target_idx = idx

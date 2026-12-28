@@ -165,13 +165,25 @@ def _schema_extraction(
 
     tables_summary: List[Dict[str, Any]] = []
 
-    with engine.connect() as conn:
+    def _safe_rollback() -> None:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+
+    conn_ctx = (
+        engine.connect().execution_options(isolation_level="AUTOCOMMIT")
+        if db_type_normalized in ["postgres", "postgresql"]
+        else engine.connect()
+    )
+
+    with conn_ctx as conn:
         # Set search path if PostgreSQL
         if db_type_normalized in ["postgres", "postgresql"] and target_schema:
             try:
                 conn.execute(text(f'SET search_path TO "{target_schema}", public;'))
             except Exception:
-                pass
+                _safe_rollback()
 
         for table_name in table_names:
             print(f"  [-] Analyzing table: {table_name}")
@@ -186,6 +198,7 @@ def _schema_extraction(
                 row_count_res = conn.execute(text(f"SELECT COUNT(*) FROM {table_qualifier};")).scalar()
                 total_rows = int(row_count_res) if row_count_res is not None else 0
             except Exception as e:
+                _safe_rollback()
                 print(f"    [!] Error getting row count for {table_name}: {e}")
                 total_rows = 0
 
@@ -237,7 +250,8 @@ def _schema_extraction(
                         null_sql = f"SELECT COUNT(*) FROM {table_qualifier} WHERE {quoted_col} IS NULL;"
                         null_count = conn.execute(text(null_sql)).scalar() or 0
                         null_pct = round((float(null_count) / float(total_rows)) * 100, 2)
-                    except Exception as e:
+                    except Exception:
+                        _safe_rollback()
                         null_pct = 0.0
 
                     # 2. Distinct count
@@ -246,6 +260,7 @@ def _schema_extraction(
                         distinct_count = conn.execute(text(distinct_sql)).scalar() or 0
                         unique_pct = round((float(distinct_count) / float(total_rows)) * 100, 2)
                     except Exception:
+                        _safe_rollback()
                         distinct_count = 0
                         unique_pct = 0.0
 
@@ -254,12 +269,20 @@ def _schema_extraction(
                         sample_sql = f"SELECT {quoted_col} FROM {table_qualifier} WHERE {quoted_col} IS NOT NULL LIMIT 5;"
                         sample_rows = conn.execute(text(sample_sql)).fetchall()
                         sample_values = [row[0] for row in sample_rows]
-                    except Exception as e:
+                    except Exception:
+                        _safe_rollback()
                         sample_values = []
 
                 # 1. Type inspection via SQLAlchemy and type hierarchy
                 raw_type = col.get("type")
                 type_name = str(raw_type).upper()
+
+                # Boolean check (must run before numeric check since pd.to_numeric coerces bool -> int)
+                is_boolean = (
+                    isinstance(raw_type, Boolean)
+                    or "BOOL" in type_name
+                    or (bool(sample_values) and all(isinstance(v, bool) for v in sample_values if v is not None))
+                )
 
                 # Temporal check: Date, DateTime, Timestamp, Time, Interval
                 is_temporal = (
@@ -267,12 +290,12 @@ def _schema_extraction(
                     or any(t in type_name for t in ("DATE", "TIME", "TIMESTAMP", "INTERVAL"))
                 )
 
-                if not is_temporal and sample_values:
+                if not is_temporal and not is_boolean and sample_values:
                     if any(isinstance(v, (datetime, date, time)) for v in sample_values if v is not None):
                         is_temporal = True
 
-                # Numeric check: strictly non-temporal numeric types
-                if is_temporal:
+                # Numeric check: strictly non-temporal, non-boolean numeric types
+                if is_temporal or is_boolean:
                     is_numeric = False
                 else:
                     is_numeric = isinstance(raw_type, (Integer, BigInteger, SmallInteger, Numeric, Float))
@@ -306,6 +329,8 @@ def _schema_extraction(
 
                 if is_pk or is_100_percent_unique:
                     is_cat = False
+                elif is_boolean:
+                    is_cat = True
                 elif is_numeric or is_temporal:
                     is_cat = False
                 elif sample_values:
@@ -329,11 +354,13 @@ def _schema_extraction(
                         cat_rows = conn.execute(text(cat_sql)).fetchall()
                         categories = [row[0] for row in cat_rows if row[0] is not None]
                     except Exception:
+                        _safe_rollback()
                         try:
                             cat_sql = f"SELECT DISTINCT {quoted_col} FROM {table_qualifier} WHERE {quoted_col} IS NOT NULL LIMIT 5;"
                             cat_rows = conn.execute(text(cat_sql)).fetchall()
                             categories = [row[0] for row in cat_rows if row[0] is not None]
                         except Exception:
+                            _safe_rollback()
                             # Fallback to unique values from sample_values
                             seen = set()
                             categories = []
@@ -353,6 +380,7 @@ def _schema_extraction(
                             min_val = min_max_row[0]
                             max_val = min_max_row[1]
                     except Exception:
+                        _safe_rollback()
                         min_val = None
                         max_val = None
 
@@ -459,13 +487,13 @@ def _insert_schema_db(db_id: str, schema_payload: Dict[str, Any]) -> None:
         UPDATE user_databases
         SET schema = :schema_json,
             updated_at = :updated_at
-        WHERE db_id = :db_id;
+        WHERE database_id = :database_id;
     """)
 
     try:
         with app_engine.connect() as conn:
             conn.execute(update_sql, {
-                "db_id": str(db_id),
+                "database_id": str(db_id),
                 "schema_json": schema_json_str,
                 "updated_at": now,
             })

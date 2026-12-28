@@ -121,6 +121,13 @@ def get_active_logger() -> Optional[WorkflowLoggerSession]:
     return _active_workflow_session.get()
 
 
+def set_active_logger(session: Optional[WorkflowLoggerSession]) -> None:
+    """
+    Binds an existing workflow logger session to the current execution context.
+    """
+    _active_workflow_session.set(session)
+
+
 def log_agent_call(
     node_name: str,
     agent_name: str,

@@ -15,7 +15,7 @@ else:
 
 DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://root:@localhost:5432/kelostats")
 
-# Users table DDL
+# 1. Users table DDL
 CREATE_USERS_TABLE_SQL = """
 CREATE TABLE IF NOT EXISTS users (
     user_id UUID PRIMARY KEY,
@@ -27,11 +27,11 @@ CREATE TABLE IF NOT EXISTS users (
 );
 """
 
-# Clean table schema DDL with schema JSONB column
-CREATE_TABLE_SQL = """
+# 2. User databases table DDL (with database_id PK and user_id FK -> users)
+CREATE_USER_DATABASES_TABLE_SQL = """
 CREATE TABLE IF NOT EXISTS user_databases (
-    db_id VARCHAR(255) PRIMARY KEY,
-    user_id UUID NOT NULL,
+    database_id VARCHAR(255) PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
 
     database_type VARCHAR(50) NOT NULL,
     database_name VARCHAR(255),
@@ -51,9 +51,10 @@ CREATE TABLE IF NOT EXISTS user_databases (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+CREATE INDEX IF NOT EXISTS idx_user_databases_user_id ON user_databases(user_id);
 """
 
-# Templates table DDL
+# 3. Templates table DDL
 CREATE_TEMPLATES_TABLE_SQL = """
 CREATE TABLE IF NOT EXISTS templates (
     template_id VARCHAR(255) PRIMARY KEY,
@@ -64,7 +65,21 @@ CREATE TABLE IF NOT EXISTS templates (
 );
 """
 
-# Users documents table DDL
+# 4. Template components table DDL (FK -> templates)
+CREATE_TEMPLATE_COMPONENTS_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS template_components (
+    id SERIAL PRIMARY KEY,
+    template_id VARCHAR(255) NOT NULL REFERENCES templates(template_id) ON DELETE CASCADE,
+    component_type VARCHAR(100) NOT NULL,
+    props_schema JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (template_id, component_type)
+);
+CREATE INDEX IF NOT EXISTS idx_template_components_template_id ON template_components(template_id);
+"""
+
+# 5. Users documents table DDL (FK -> users)
 CREATE_USERS_DOCUMENTS_TABLE_SQL = """
 CREATE TABLE IF NOT EXISTS users_documents (
     document_id VARCHAR(255) PRIMARY KEY,
@@ -79,7 +94,7 @@ CREATE TABLE IF NOT EXISTS users_documents (
 CREATE INDEX IF NOT EXISTS idx_users_documents_user_id ON users_documents(user_id);
 """
 
-# User collections table DDL (defined before workspace to allow FK reference)
+# 6. User collections table DDL (FK -> users)
 CREATE_USER_COLLECTIONS_TABLE_SQL = """
 CREATE TABLE IF NOT EXISTS user_collections (
     collection_id VARCHAR(255) PRIMARY KEY,
@@ -93,23 +108,23 @@ CREATE TABLE IF NOT EXISTS user_collections (
 CREATE INDEX IF NOT EXISTS idx_user_collections_user_id ON user_collections(user_id);
 """
 
-# Workspace table DDL with optional database_id, collection_id FK, and source
+# 7. Workspace table DDL (FKs -> users, user_databases, user_collections, templates)
 CREATE_WORKSPACE_TABLE_SQL = """
 CREATE TABLE IF NOT EXISTS workspace (
     project_id VARCHAR(255) PRIMARY KEY,
     project_name VARCHAR(255) NOT NULL,
-    user_id UUID NOT NULL,
-    database_id VARCHAR(255),
+    user_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    database_id VARCHAR(255) REFERENCES user_databases(database_id) ON DELETE SET NULL,
     collection_id VARCHAR(255) REFERENCES user_collections(collection_id) ON DELETE SET NULL,
-    source VARCHAR(50) DEFAULT 'auto',
+    source VARCHAR(50),
     response_mode VARCHAR(50) DEFAULT 'agent',
-    template_id VARCHAR(255) NOT NULL,
+    template_id VARCHAR(255) NOT NULL REFERENCES templates(template_id) ON DELETE RESTRICT,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 """
 
-# Chat messages table DDL
+# 8. Chat messages table DDL (FK -> workspace)
 CREATE_CHAT_MESSAGES_TABLE_SQL = """
 CREATE TABLE IF NOT EXISTS chat_messages (
     message_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -122,12 +137,12 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 CREATE INDEX IF NOT EXISTS idx_chat_messages_project_id ON chat_messages(project_id);
 """
 
-# Enable pgvector extension DDL
+# 9. Enable pgvector extension DDL
 ENABLE_PGVECTOR_EXTENSION_SQL = """
 CREATE EXTENSION IF NOT EXISTS vector;
 """
 
-# Document chunks table DDL
+# 10. Document chunks table DDL (FKs -> user_collections, users_documents)
 CREATE_DOCUMENT_CHUNKS_TABLE_SQL = """
 CREATE TABLE IF NOT EXISTS document_chunks (
     chunk_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -142,12 +157,9 @@ CREATE INDEX IF NOT EXISTS idx_document_chunks_document_id ON document_chunks(do
 CREATE INDEX IF NOT EXISTS idx_document_chunks_collection_id ON document_chunks(collection_id);
 """
 
-
-
-
 def init_db(db_url: str = None) -> bool:
     """
-    Creates tables if they do not exist in the database.
+    Creates all tables, foreign-key relationships, and indexes if they do not exist.
     """
     target_url = db_url or DATABASE_URL
     print(f"[*] Connecting to database using URL: {target_url.split('@')[-1] if '@' in target_url else target_url}")
@@ -155,34 +167,38 @@ def init_db(db_url: str = None) -> bool:
     try:
         engine = create_engine(target_url, pool_pre_ping=True)
         with engine.connect() as conn:
-            # 1. Base Core Tables (committed sequentially)
+            # 1. Base & Reference Tables (ordered so every FK parent exists first)
             conn.execute(text(CREATE_USERS_TABLE_SQL))
             conn.commit()
             print("[+] Table 'users' created/verified successfully!")
 
-            conn.execute(text(CREATE_TABLE_SQL))
+            conn.execute(text(CREATE_USER_DATABASES_TABLE_SQL))
             conn.commit()
-            print("[+] Table 'user_databases' created/verified successfully with 'schema JSONB' column!")
+            print("[+] Table 'user_databases' created/verified successfully (PK: database_id, FK: user_id)!")
 
             conn.execute(text(CREATE_TEMPLATES_TABLE_SQL))
             conn.commit()
             print("[+] Table 'templates' created/verified successfully!")
 
+            conn.execute(text(CREATE_TEMPLATE_COMPONENTS_TABLE_SQL))
+            conn.commit()
+            print("[+] Table 'template_components' created/verified successfully (FK: template_id)!")
+
             conn.execute(text(CREATE_USER_COLLECTIONS_TABLE_SQL))
             conn.commit()
             print("[+] Table 'user_collections' created/verified successfully!")
 
+            conn.execute(text(CREATE_USERS_DOCUMENTS_TABLE_SQL))
+            conn.commit()
+            print("[+] Table 'users_documents' created/verified successfully!")
+
             conn.execute(text(CREATE_WORKSPACE_TABLE_SQL))
             conn.commit()
-            print("[+] Table 'workspace' created/verified successfully with 'collection_id' FK column!")
+            print("[+] Table 'workspace' created/verified successfully (FKs: user_id, database_id, collection_id, template_id)!")
 
             conn.execute(text(CREATE_CHAT_MESSAGES_TABLE_SQL))
             conn.commit()
             print("[+] Table 'chat_messages' created/verified successfully!")
-
-            conn.execute(text(CREATE_USERS_DOCUMENTS_TABLE_SQL))
-            conn.commit()
-            print("[+] Table 'users_documents' created/verified successfully!")
 
             # 2. PGVector Extension (safe execution query)
             has_pgvector = False
@@ -191,7 +207,7 @@ def init_db(db_url: str = None) -> bool:
                 conn.commit()
                 has_pgvector = True
                 print("[+] Extension 'vector' (pgvector) enabled successfully!")
-            except Exception as vec_err:
+            except Exception:
                 conn.rollback()
                 print("[!] Notice: pgvector extension is not available on this PostgreSQL installation.")
                 print("    Creating 'document_chunks' table with fallback 'embedding TEXT' column.")
@@ -209,6 +225,7 @@ def init_db(db_url: str = None) -> bool:
             conn.execute(text("CREATE INDEX IF NOT EXISTS idx_workspace_user_id ON workspace(user_id);"))
             conn.execute(text("CREATE INDEX IF NOT EXISTS idx_workspace_collection_id ON workspace(collection_id);"))
             conn.execute(text("CREATE INDEX IF NOT EXISTS idx_workspace_database_id ON workspace(database_id);"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS idx_workspace_template_id ON workspace(template_id);"))
             conn.execute(text("CREATE INDEX IF NOT EXISTS idx_workspace_source ON workspace(source);"))
             conn.commit()
             print("[+] Workspace indexes verified successfully!")

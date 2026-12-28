@@ -104,7 +104,7 @@ def get_database_info_endpoint(
 
     try:
         sql = text("""
-            SELECT db_id, database_type, database_name, host, port, username, schema_name, service_name, ssl_mode, created_at, display_name
+            SELECT database_id, database_type, database_name, host, port, username, schema_name, service_name, ssl_mode, created_at, display_name
             FROM user_databases
             WHERE CAST(user_id AS TEXT) = :user_id
             ORDER BY created_at DESC
@@ -120,6 +120,7 @@ def get_database_info_endpoint(
 
                 databases.append({
                     "db_id": row[0],
+                    "database_id": row[0],
                     "database_type": row[1],
                     "database_name": db_name,
                     "host": row[3],
@@ -165,14 +166,14 @@ def get_database_schema_endpoint(
 
     try:
         sql = text("""
-            SELECT db_id, database_type, database_name, display_name, schema_name, service_name, schema
+            SELECT database_id, database_type, database_name, display_name, schema_name, service_name, schema
             FROM user_databases
-            WHERE db_id = :db_id
+            WHERE database_id = :database_id
             LIMIT 1;
         """)
 
         with app_db_engine.connect() as conn:
-            row = conn.execute(sql, {"db_id": target_id}).fetchone()
+            row = conn.execute(sql, {"database_id": target_id}).fetchone()
 
         if not row:
             raise HTTPException(
@@ -275,11 +276,11 @@ def delete_database_endpoint(
         # 1. Delete from user_databases table with strict user_id ownership check
         with app_db_engine.begin() as conn:
             if target_user_id:
-                delete_sql = text("DELETE FROM user_databases WHERE db_id = :db_id AND CAST(user_id AS TEXT) = :user_id;")
-                result = conn.execute(delete_sql, {"db_id": target_db_id, "user_id": str(target_user_id)})
+                delete_sql = text("DELETE FROM user_databases WHERE database_id = :database_id AND CAST(user_id AS TEXT) = :user_id;")
+                result = conn.execute(delete_sql, {"database_id": target_db_id, "user_id": str(target_user_id)})
             else:
-                delete_sql = text("DELETE FROM user_databases WHERE db_id = :db_id;")
-                result = conn.execute(delete_sql, {"db_id": target_db_id})
+                delete_sql = text("DELETE FROM user_databases WHERE database_id = :database_id;")
+                result = conn.execute(delete_sql, {"database_id": target_db_id})
 
             print(f"[+] [Delete DB] Deleted db_id '{target_db_id}' (rows affected: {result.rowcount})")
 

@@ -1,0 +1,64 @@
+# ==============================================================================
+# KeloStats Backend - Production Docker Deployment (AWS EC2)
+# Usage:
+#   docker compose -f docker-deployment.yaml up -d --build
+#   docker compose -f docker-deployment.yaml logs -f backend
+#   docker compose -f docker-deployment.yaml down
+# ==============================================================================
+
+services:
+  backend:
+    container_name: kelostats-backend
+    image: kelostats-backend:latest
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+
+    # Expose port 8000 (once Nginx HTTPS reverse proxy is configured, change to
+    # "127.0.0.1:8000:8000" so only Nginx can reach FastAPI directly)
+    ports:
+      - "8000:8000"
+
+    # Runtime secrets loaded from host file (never baked into image)
+    env_file:
+      - ./backend/.env
+
+    environment:
+      - PYTHONPATH=/app
+      - PYTHONUNBUFFERED=1
+      - PORT=8000
+
+    # Persist local EBS storage (templates, slide JSONs, PDFs) & workflow logs
+    # across container rebuilds and restarts
+    volumes:
+      - ./backend/storage:/app/storage
+      - ./backend/app/logs:/app/app/logs
+
+    # Single worker keeps RAM low on AWS Free Tier (1 GB) and preserves
+    # in-memory SSE live slide streaming inside one process
+    command: >
+      uvicorn main:app
+      --host 0.0.0.0
+      --port 8000
+      --workers 1
+      --proxy-headers
+      --forwarded-allow-ips="*"
+
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+    # Prevent container logs from filling up the EC2 EBS disk
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  default:
+    name: kelostats-network

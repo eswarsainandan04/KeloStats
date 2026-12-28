@@ -5,13 +5,8 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
-from sqlalchemy import create_engine, text
-from app.core.config import settings
-
-DATABASE_URL = settings.DATABASE_URL or os.getenv("DATABASE_URL", "postgresql://root:@localhost:5432/kelostats")
-
-# Database engine for retrieving metadata
-app_db_engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+from sqlalchemy import text
+from pydantic import BaseModel, Field, field_validator
 
 # Dialect pretty printer
 DIALECT_MAP = {
@@ -217,11 +212,13 @@ def _fetch_schema_from_db(database_id: str) -> Dict[str, Any]:
     schema_data = None
 
     # Query schema from user_databases table
-    query_sql = text("SELECT schema FROM user_databases WHERE db_id = :db_id LIMIT 1;")
+    query_sql = text("SELECT schema FROM user_databases WHERE database_id = :database_id LIMIT 1;")
 
     try:
+        from app.services.connectors.database import app_db_engine
+
         with app_db_engine.connect() as conn:
-            res = conn.execute(query_sql, {"db_id": db_id}).scalar()
+            res = conn.execute(query_sql, {"database_id": db_id}).scalar()
             if res:
                 if isinstance(res, str):
                     schema_data = json.loads(res)
@@ -277,5 +274,257 @@ def _schema_to_llm(database_id: str) -> str:
 
     print(f"[+] LLM Schema text generated and saved to: {txt_file_path}")
     return llm_prompt_text
+
+
+def _format_row_count(count: Any) -> str:
+    """
+    Formats table row counts compactly for schema filtering:
+    - 0-999 -> exact number (e.g. 42, 999)
+    - 1,000-999,999 -> k (e.g. 1k, 51.3k)
+    - 1,000,000-999,999,999 -> M (e.g. 2.5M)
+    - 1,000,000,000+ -> B (e.g. 1.2B)
+    """
+    try:
+        n = int(count or 0)
+    except (TypeError, ValueError):
+        return "0"
+
+    if n < 0:
+        return "0"
+    if n < 1_000:
+        return str(n)
+    if n < 1_000_000:
+        val = f"{n / 1_000:.1f}".rstrip("0").rstrip(".")
+        return f"{val}k"
+    if n < 1_000_000_000:
+        val = f"{n / 1_000_000:.1f}".rstrip("0").rstrip(".")
+        return f"{val}M"
+    val = f"{n / 1_000_000_000:.1f}".rstrip("0").rstrip(".")
+    return f"{val}B"
+
+
+def schema_filter_input_text(
+    database_id: Optional[str] = None,
+    schema_data: Optional[Dict[str, Any]] = None,
+) -> str:
+    """
+    Builds a compact schema skeleton string for SchemaFilterAgent:
+      table_name(col1 dtype PK, col2 dtype FK->ref_table.ref_col, ...)[rows]
+
+    Accepts either `schema_data` directly or `database_id` to load from metadata DB/file.
+    """
+    resolved_schema = schema_data
+    if resolved_schema is None:
+        if not database_id:
+            raise ValueError("Either database_id or schema_data is required for schema_filter_input_text().")
+        resolved_schema = _fetch_schema_from_db(database_id)
+
+    tables = resolved_schema.get("tables", []) or []
+
+    # Pre-compute PKs per table so FK targets resolve cleanly
+    table_pk_map: Dict[str, List[str]] = {}
+    for tbl in tables:
+        t_name = str(tbl.get("table_name") or "").strip()
+        pks = [
+            str(col.get("column_name")).strip()
+            for col in (tbl.get("column_wise_summary") or [])
+            if col.get("is_primary_key") and col.get("column_name")
+        ]
+        if t_name:
+            table_pk_map[t_name] = pks
+
+    lines: List[str] = []
+    for tbl in tables:
+        t_name = str(tbl.get("table_name") or "").strip()
+        if not t_name:
+            continue
+
+        row_str = _format_row_count(tbl.get("number_of_rows", 0))
+        col_entries: List[str] = []
+
+        for col in (tbl.get("column_wise_summary") or []):
+            col_name = str(col.get("column_name") or "").strip()
+            if not col_name:
+                continue
+
+            raw_type = str(col.get("data_type") or "").strip().replace(", ", ",")
+            is_pk = bool(col.get("is_primary_key", False))
+            is_fk = bool(col.get("is_foreign_key", False))
+            ref_tables = col.get("reference_tables") or []
+
+            tokens = [col_name]
+            if raw_type:
+                tokens.append(raw_type)
+            if is_pk:
+                tokens.append("PK")
+            if is_fk and ref_tables:
+                fk_targets = []
+                for ref_t in ref_tables:
+                    ref_pks = table_pk_map.get(ref_t, [])
+                    target_col = ref_pks[0] if ref_pks else col_name
+                    fk_targets.append(f"FK->{ref_t}.{target_col}")
+                tokens.append("/".join(fk_targets))
+
+            col_entries.append(" ".join(tokens))
+
+        lines.append(f"{t_name}({', '.join(col_entries)})[{row_str} rows]")
+
+    return "\n".join(lines)
+
+
+class FilteredTableColumns(BaseModel):
+    """Pydantic schema for a single filtered table and its selected column names."""
+
+    table_name: str = Field(..., min_length=1, description="Exact table name from schema")
+    columns: List[str] = Field(default_factory=list, description="Exact column names selected for this table")
+
+    @field_validator("table_name")
+    @classmethod
+    def validate_table_name(cls, value: str) -> str:
+        clean = str(value).strip()
+        if not clean:
+            raise ValueError("table_name must be a non-empty string.")
+        return clean
+
+    @field_validator("columns", mode="before")
+    @classmethod
+    def validate_columns(cls, value: Any) -> List[str]:
+        if not isinstance(value, list):
+            raise ValueError("columns must be a list of column name strings.")
+        cleaned: List[str] = []
+        for col in value:
+            if not isinstance(col, str):
+                raise ValueError("Each column entry must be a string.")
+            c = col.strip()
+            if c and c not in cleaned:
+                cleaned.append(c)
+        return cleaned
+
+
+class FilteredSchemaSelection(BaseModel):
+    """Compulsory Pydantic container validating SchemaFilterAgent output."""
+
+    tables: List[FilteredTableColumns] = Field(..., min_length=1)
+
+
+def get_filtered_tables_columns(
+    filtered_tables: Union[str, List[Any], Dict[str, Any]],
+    database_id: Optional[str] = None,
+    schema_data: Optional[Dict[str, Any]] = None,
+) -> str:
+    """
+    Validates SchemaFilterAgent output strictly via Pydantic and generates the
+    exact json_to_llm_text() representation restricted to ONLY the filtered tables
+    and columns (automatically keeping PK/FK join keys of selected tables).
+    """
+    raw_input = filtered_tables
+    if isinstance(raw_input, str):
+        raw_input = json.loads(raw_input)
+
+    if isinstance(raw_input, dict) and "tables" in raw_input:
+        validated = FilteredSchemaSelection.model_validate(raw_input)
+    elif isinstance(raw_input, list):
+        validated = FilteredSchemaSelection.model_validate({"tables": raw_input})
+    else:
+        raise ValueError(
+            "filtered_tables must be a list of {table_name, columns} items or a JSON string."
+        )
+
+    resolved_schema = schema_data
+    if resolved_schema is None:
+        if not database_id:
+            raise ValueError("Either database_id or schema_data is required for get_filtered_tables_columns().")
+        resolved_schema = _fetch_schema_from_db(database_id)
+
+    all_tables = resolved_schema.get("tables") or []
+    table_lookup: Dict[str, Dict[str, Any]] = {
+        str(t.get("table_name") or "").strip().lower(): t
+        for t in all_tables
+        if t.get("table_name")
+    }
+
+    # Merge requested columns per table (case-insensitive match -> exact schema casing)
+    selected_col_map: Dict[str, List[str]] = {}
+    selected_table_order: List[str] = []
+
+    for item in validated.tables:
+        tbl_meta = table_lookup.get(item.table_name.lower())
+        if not tbl_meta:
+            continue
+
+        exact_tname = str(tbl_meta.get("table_name")).strip()
+        col_summary = tbl_meta.get("column_wise_summary") or []
+        col_lookup = {
+            str(c.get("column_name")).strip().lower(): str(c.get("column_name")).strip()
+            for c in col_summary
+            if c.get("column_name")
+        }
+        matched_cols = [
+            col_lookup[c.lower()]
+            for c in item.columns
+            if c.lower() in col_lookup
+        ]
+
+        existing = selected_col_map.get(exact_tname, [])
+        combined = list(dict.fromkeys([*existing, *matched_cols]))
+        selected_col_map[exact_tname] = combined
+        if exact_tname not in selected_table_order:
+            selected_table_order.append(exact_tname)
+
+    filtered_table_objects: List[Dict[str, Any]] = []
+    for t_name in selected_table_order:
+        orig_tbl = table_lookup[t_name.lower()]
+        allowed_cols = set(selected_col_map[t_name])
+        filtered_cols = [
+            col
+            for col in (orig_tbl.get("column_wise_summary") or [])
+            if str(col.get("column_name") or "").strip() in allowed_cols
+        ]
+        if not filtered_cols:
+            filtered_cols = list(orig_tbl.get("column_wise_summary") or [])
+
+        tbl_copy = dict(orig_tbl)
+        tbl_copy["column_wise_summary"] = filtered_cols
+        tbl_copy["number_of_columns"] = len(filtered_cols)
+        filtered_table_objects.append(tbl_copy)
+
+    if not filtered_table_objects:
+        raise ValueError("No valid tables/columns from filtered_tables matched the database schema.")
+
+    filtered_schema_payload = dict(resolved_schema)
+    filtered_schema_payload["tables"] = filtered_table_objects
+    return json_to_llm_text(filtered_schema_payload)
+
+
+def resolve_schema_context(
+    llm_prompt_text: Optional[Union[str, Dict[str, Any]]] = None,
+    filtered_tables: Optional[Any] = None,
+    database_id: Optional[str] = None,
+    schema_data: Optional[Dict[str, Any]] = None,
+) -> str:
+    """
+    Shared dynamic schema resolver imported by SQL agents:
+    - Uses pre-built llm_prompt_text if provided (e.g. from get_filtered_tables_columns()).
+    - Otherwise builds filtered text via get_filtered_tables_columns() if filtered_tables is supplied.
+    - Otherwise falls back to full _schema_to_llm(database_id).
+    """
+    if llm_prompt_text:
+        if isinstance(llm_prompt_text, dict):
+            return json_to_llm_text(llm_prompt_text)
+        clean_text = str(llm_prompt_text).strip()
+        if clean_text:
+            return clean_text
+
+    if filtered_tables is not None:
+        return get_filtered_tables_columns(
+            filtered_tables=filtered_tables,
+            database_id=database_id,
+            schema_data=schema_data,
+        )
+
+    if database_id:
+        return _schema_to_llm(database_id=database_id)
+
+    return "No database schema provided."
 
 

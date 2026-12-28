@@ -172,3 +172,31 @@ def get_recent_conversations(
     except Exception as exc:
         print(f"[-] [Chat DB] Error retrieving recent conversations for project '{clean_project_id}': {exc}")
         return []
+
+
+def delete_chat_history(project_id: str, user_id: Optional[str] = None) -> int:
+    """
+    Permanently deletes all persisted chat messages for the specified project_id
+    after validating workspace ownership when user_id is provided.
+    Returns the number of deleted rows.
+    """
+    if not project_id or not str(project_id).strip():
+        raise ValueError("project_id is required.")
+
+    clean_project_id = str(project_id).strip()
+
+    with engine.connect() as conn:
+        if user_id:
+            check_sql = text("SELECT user_id FROM workspace WHERE project_id = :p_id LIMIT 1;")
+            owner = conn.execute(check_sql, {"p_id": clean_project_id}).scalar()
+            if owner and str(owner).strip() != str(user_id).strip():
+                raise PermissionError(
+                    f"Access denied: User '{user_id}' does not own workspace '{clean_project_id}'."
+                )
+
+        delete_sql = text("DELETE FROM chat_messages WHERE project_id = :project_id;")
+        result = conn.execute(delete_sql, {"project_id": clean_project_id})
+        conn.commit()
+        deleted_count = int(result.rowcount or 0)
+        print(f"[+] [Chat DB] Deleted {deleted_count} chat message(s) for project: {clean_project_id}")
+        return deleted_count
