@@ -1,10 +1,14 @@
 <div align="center">
 
-<img src="screenshots/logo.png" alt="KeloStats" width="380" />
+<img src="screenshots/logo.png" alt="KeloStats" width="320" />
+
+<h1>KeloStats: An Intelligent AI Copilot for Data-Driven Presentation Creation</h1>
+
+Transforming natural language queries into verified SQL, real-time data visualizations, conversational analytics, and dynamic boardroom-grade 16:9 slide decks.
 
 <br /><br />
 
-<img src="screenshots/demo.gif" alt="KeloStats Demo" width="840" />
+<img src="screenshots/demo.gif" alt="KeloStats Demo" width="880" />
 
 <br /><br />
 
@@ -21,8 +25,6 @@
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-pgvector-336791.svg?style=flat&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![Docker](https://img.shields.io/badge/Docker-Compose%20%2B%20Caddy-2496ED.svg?style=flat&logo=docker&logoColor=white)](https://www.docker.com/)
 [![License](https://img.shields.io/badge/License-Proprietary-red.svg?style=flat)]()
-
-**An Intelligent AI Copilot for Data-Driven Presentation Creation** — transforming natural language queries into verified SQL, real-time data visualizations, conversational analytics, and dynamic boardroom-grade 16:9 slide decks.
 
 </div>
 
