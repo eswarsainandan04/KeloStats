@@ -41,7 +41,8 @@ node_modules/
 scratch/
 **/scratch/
 backend/scratch/
-demo/*
+demo/
+**/demo/
 editing/
 frontend/app copy/
 backend/app/services/connectors/schema/output/db_*
@@ -67,7 +68,6 @@ backend/canvas_screenshot.png
 
 # Large Media Files (CRITICAL)
 *.mp4
-!demo/final_demo.mp4
 *.mkv
 *.mov
 final_kelostats.mp4

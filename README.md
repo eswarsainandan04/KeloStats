@@ -20,14 +20,14 @@
 ## Live Demo
 
 - **Live Application:** [https://kelo-stats.vercel.app/](https://kelo-stats.vercel.app/)
-- **Full Product Demo Video (`02:29`):** [Watch `demo/final_demo.mp4`](demo/final_demo.mp4)
+- **Full HD Demo Video (`02:29`, Google Drive):** [Watch on Google Drive](https://drive.google.com/file/d/11CPhRe6IRulLsai1I568_CGTITEKQYOI/view?usp=sharing)
 
 <p align="center">
-  <a href="demo/final_demo.mp4">
-    <img src="screenshots/editor.png" alt="Watch KeloStats Live Demo (02:29)" width="820" />
+  <a href="https://drive.google.com/file/d/11CPhRe6IRulLsai1I568_CGTITEKQYOI/view?usp=sharing">
+    <img src="screenshots/editor.png" alt="Watch KeloStats Full Demo on Google Drive" width="880" />
   </a>
   <br />
-  <a href="demo/final_demo.mp4"><b>Click to watch the full demo (<code>demo/final_demo.mp4</code>)</b></a>
+  <a href="https://drive.google.com/file/d/11CPhRe6IRulLsai1I568_CGTITEKQYOI/view?usp=sharing"><b>Watch Full HD Video on Google Drive</b></a>
   &nbsp;|&nbsp;
   <a href="https://kelo-stats.vercel.app/"><b>Open Live App (kelo-stats.vercel.app)</b></a>
 </p>
